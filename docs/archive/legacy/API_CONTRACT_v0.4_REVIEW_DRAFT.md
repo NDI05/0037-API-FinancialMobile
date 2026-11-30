@@ -1,6 +1,8 @@
 # PAM Backend — API Contract v0.4 (review draft)
 
-**Extension target v0.5:** [CR-004](changes/CR_004_AZURE_LLM_CATEGORIZATION.md) menambah
+> Arsip: draf review 21 November 2026. Draf ini bukan deskripsi lengkap service pada `main` saat ini dan tidak boleh dipakai untuk menyimpulkan route aktif. Gunakan kontrak endpoint di `docs/specifications/contracts/`, lalu cocokkan handler, test, dan migrasi Go.
+
+**Extension target v0.5:** [CR-004](../../product/changes/CR_004_AZURE_LLM_CATEGORIZATION.md) menambah
 purpose `AI_CATEGORIZATION` dan typed classification jobs. Ini bukan endpoint yang sudah ada.
 SE harus merinci request/job/readback/migration sesuai FR-66…71 sebelum mengaktifkan flag.
 Jangan melebarkan payload aggregate `Analyze` atau memakai consent AI lama sebagai izin merchant.
@@ -8,7 +10,7 @@ Provider input target: sanitized business merchant ≤120 chars, verified direct
 built-in category codes dan taxonomy version. Output: categoryCode, needsReview, reasonCode.
 Backend membangun input dari owner record; no raw email/ID, account/card, nominal/tanggal,
 personal counterparty, notes/attributes/custom labels. Category apply memerlukan owner+expected
-revision dan perlindungan USER override. Cloud provider setup: [runbook](AZURE_CLASSIFIER_SETUP.md).
+revision dan perlindungan USER override. Cloud provider setup: [runbook](../operations/AZURE_CLASSIFIER_SETUP_2026-11-22.md).
 
 Status: **DRAFT REVIEW**, 21 November 2026. Cloud database gratis disetujui pemilik; sign-off
 paket v0.4 belum tercatat. Kontrak ini adalah target C1/C2, bukan deskripsi kode v0.3 yang sedang
@@ -17,7 +19,7 @@ DR-02/04/05, NFR-15/16/19/21/22/23.
 
 **Implementasi target:** layanan Go di `backend-go/` (Go 1.27.4, `net/http`, `database/sql`,
 driver libSQL remote + SQLite lokal untuk tes). `backend/` Node adalah referensi perilaku dan jalur
-rollback; lihat [`13_GO_BACKEND_MIGRATION.md`](13_GO_BACKEND_MIGRATION.md). Migrasi SQL dimiliki
+rollback; lihat [`13_GO_BACKEND_MIGRATION.md`](../migrations/GO_BACKEND_MIGRATION.md). Migrasi SQL dimiliki
 oleh Go untuk database baru.
 **Base:** `https://<api>/v1` (lokal `http://127.0.0.1:8080`). JSON UTF-8. Waktu ISO-8601 UTC.
 Bulan `YYYY-MM` dalam **Asia/Jakarta**. Nominal selalu **integer minor IDR** (1/100 rupiah).
@@ -58,7 +60,7 @@ tidak pernah dibaca dari body.
 `201 { userId, email, displayName, role: "USER" }`. Duplicate email → `409 conflict`; email tidak
 valid atau password di luar 8..200 karakter → `400 invalid_request`. Server membuat `account_keys`
 (kunci fingerprint) dalam transaksi yang sama. Login sekaligus pendaftaran langsung lewat Google
-SSO dijelaskan di [GOOGLE_SSO_CONTRACT.md](GOOGLE_SSO_CONTRACT.md).
+SSO dijelaskan di [GOOGLE_SSO_CONTRACT.md](../../specifications/contracts/GOOGLE_SSO_CONTRACT.md).
 
 ### 2.2 Login
 
@@ -530,8 +532,8 @@ DDL dan acceptance lokal ada di [`10_MIGRASI_PEDOMAN.md`](10_MIGRASI_PEDOMAN.md)
 
 ## 18. Gmail API dan Pub/Sub (CR-006)
 
-Kontrak rinci: [`GMAIL_API_CONTRACT.md`](GMAIL_API_CONTRACT.md); panduan Console:
-[`GMAIL_API_SETUP.md`](GMAIL_API_SETUP.md). Ringkas:
+Kontrak rinci: [`GMAIL_API_CONTRACT.md`](../../specifications/contracts/GMAIL_API_CONTRACT.md); panduan Console:
+[`GMAIL_API_SETUP.md`](../../operations/GMAIL_API_SETUP.md). Ringkas:
 
 - Opt-in `GMAIL_ENABLED` (default `false`); saat nonaktif `connect/start` → `503 gmail_disabled`,
   callback → `302 pam://gmail/connected?status=error&reason=gmail_disabled`, push → `503`.
@@ -557,7 +559,7 @@ Kontrak rinci: [`GMAIL_API_CONTRACT.md`](GMAIL_API_CONTRACT.md); panduan Console
 
 ## 19. Retensi setahun (CR-005)
 
-Rinci: [`RETENTION_POLICY_IMPLEMENTATION.md`](RETENTION_POLICY_IMPLEMENTATION.md).
+Rinci: [`RETENTION_POLICY_IMPLEMENTATION.md`](../../architecture/RETENTION_POLICY_IMPLEMENTATION.md).
 
 - Jendela bergulir satu tahun Asia/Jakarta: mulai hari ini setahun lalu pukul 00:00 WIB, inklusif.
   Bulan batas parsial dipertahankan barisnya sampai bulan penuh kedaluwarsa. 29 Feb di-clamp ke

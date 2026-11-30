@@ -1,5 +1,8 @@
 # Google SSO Contract
 
+> Status source-reviewed 30 November 2026 (`main` `54618f9`): Google SSO endpoints are implemented, while email/password registration, login, and password-based deletion reauthentication remain available. Google-only authentication and Google reauthentication for deletion are incoming product revision requirements; they are not implemented by this contract.
+
+
 Google Sign-In untuk Android memakai **ID token** yang diverifikasi backend. Backend tidak pernah
 menyimpan client secret Google SSO: client secret hanya dipakai integrasi Gmail. Semua endpoint
 SSO selalu terdaftar; bila `GOOGLE_SSO_ENABLED=false` semuanya menjawab `503 google_sso_disabled`.

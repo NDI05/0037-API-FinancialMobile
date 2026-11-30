@@ -3,7 +3,7 @@
 Panduan ini menyiapkan integrasi Gmail API untuk backend PAM: consent OAuth **read-only**,
 sinkronisasi **polling** (default, tanpa Pub/Sub), dan backfill riwayat Livin satu tahun
 bergulir. Mode push Pub/Sub tetap tersedia sebagai rollback opt-in. Kontrak klien ada di
-[`GMAIL_API_CONTRACT.md`](GMAIL_API_CONTRACT.md) §9.
+[`GMAIL_API_CONTRACT.md`](../specifications/contracts/GMAIL_API_CONTRACT.md) §9.
 
 Status verifikasi: langkah Google Cloud Console di dokumen ini **NOT RUN** — belum dieksekusi
 terhadap project Google sungguhan. Semua perilaku backend (state OAuth sekali pakai, PKCE,

@@ -1,5 +1,7 @@
 # Deploy host gratis (Ubuntu/Oracle/GCP)
 
+Panduan ini tersimpan di `docs/operations/`; file bootstrap, service, dan Caddy tetap berada di `deploy/free-host/`. Jalankan perintah dari root repo kecuali disebut lain. Push dokumentasi saja tidak memicu deploy otomatis; manual dispatch tetap tersedia.
+
 Artefak ini untuk satu VM Linux kecil yang menjalankan proses Go terus-menerus
 (perlu untuk polling Gmail). Database memakai Turso/libSQL, jadi VM tidak butuh
 disk persisten besar.

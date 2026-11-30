@@ -16,7 +16,7 @@ implemented once and shared by every financial endpoint.
 | Inclusive | A row exactly at `start` is retained; one millisecond before it is outside |
 | Month ids | `YYYY-MM` in WIB; the boundary month is **partially** retained |
 
-Single implementation: [`internal/retention/policy.go`](../internal/retention/policy.go)
+Single implementation: [`internal/retention/policy.go`](../../internal/retention/policy.go)
 (`NewWindow`, `Contains`, `ValidateEventAt`, `ValidateMonth`, `Expired`, `ValidateNotExpired`,
 `ClampMonthStart`, `StartMonthID`, `ExpiredBeforeMonthID`, `StartMillis`). Store and HTTP layers both
 use it, so the time zone and boundary arithmetic cannot drift apart.
@@ -49,8 +49,7 @@ discoverable through `GET /v1/retention` (authenticated, owner-scoped, no financ
 
 Deliberate exemptions and decisions:
 
-- **Budget plan / FR-42 is not touched.** `budget_plans`/`budget_limits` are never guarded by
-  retention checks and never deleted by the sweep; budget behavior is unchanged.
+- **Budget plan routes were retired by CR-008.** Legacy `budget_plans`/`budget_limits` rows are not part of active API behavior and are not deleted by this retention sweep.
 - New manual transactions must pass both `windowStart` and the current instant. Older clients'
   already acknowledged requests can still replay the same key and original payload without
   writing a new row. A legacy row with a future timestamp remains available on the direct
@@ -67,7 +66,7 @@ Deliberate exemptions and decisions:
 
 ## 3. Eligible check and cleanup
 
-Store operations: [`internal/store/retention.go`](../internal/store/retention.go)
+Store operations: [`internal/store/retention.go`](../../internal/store/retention.go)
 
 - `PlanRetention(ctx, now)` — read-only counts in a rolled-back transaction (used by tests/operators).
 - `SweepRetention(ctx, now, mode)` — counts in one transaction, deletes only in `DELETE` mode, then
@@ -87,7 +86,7 @@ Deletion order protects foreign keys (attachments → category jobs → import c
 analyses → summaries → cache), then unlinks retained refunds that reference an expired original, and
 creates the audit row in the same transaction. Rows exactly at the boundary are retained.
 
-Audit table: [`internal/store/migrations/018.sql`](../internal/store/migrations/018.sql)
+Audit table: [`internal/store/migrations/018.sql`](../../internal/store/migrations/018.sql)
 (`retention_sweeps`; mode `REPORT_ONLY|DELETE`, status, window, timestamps, `counts_json`, error code).
 It stores **aggregate counts only** — no owner ids, transaction ids, labels, amounts, emails, tokens or
 attachment paths. The migration is additive and numbered after the Gmail API migration `017`.

@@ -1,6 +1,9 @@
 > Catatan 24 November 2026: dokumen ini disalin dari repo Android (snapshot `cd0f91a`) agar repo backend berdiri sendiri. Tautan ke dokumen yang tidak tersedia di repo ini diarahkan ke repo Android.
 
 # Migrasi backend PAM ke Go — status dan matriks parity
+> Catatan migrasi historis. Repo Go kini sudah berdiri sendiri; branch, source path, dan status gate lama di bawah bukan petunjuk operasi aktif.
+
+
 
 Status: **C1 backend lokal PASS** (penutupan review R1–R5), 22 November 2026. Cloud/emulator/Gmail
 tetap NOT RUN; C2 Android belum dikerjakan.

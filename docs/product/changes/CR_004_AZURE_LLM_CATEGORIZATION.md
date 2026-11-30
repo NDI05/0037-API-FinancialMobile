@@ -1,4 +1,5 @@
-> Catatan 24 November 2026: dokumen ini disalin dari repo Android (snapshot `cd0f91a`) agar repo backend berdiri sendiri. Tautan ke dokumen yang tidak tersedia di repo ini diarahkan ke repo Android.
+> Catatan perubahan dan kebutuhan dari 22 November 2026; beberapa komponen classifier kini ada di source Go, tetapi dokumen ini sendiri tidak membuktikan seluruh acceptance, kualitas, biaya, atau deployment. Periksa source, tes, dan evidence terbaru.
+
 
 # CR-004 — kategorisasi LLM melalui Microsoft Azure for Students
 
@@ -74,5 +75,5 @@ dan FR-66…71, NFR-29/30 serta suite T13 ditambahkan. CR-003 logout/Gmail juga 
 - [Data/privacy](https://learn.microsoft.com/azure/foundry/responsible-ai/openai/data-privacy)
 - [Deployment type dan lokasi pemrosesan](https://learn.microsoft.com/azure/foundry/foundry-models/concepts/deployment-types)
 
-Rincian operasional: [AZURE_CLASSIFIER_SETUP.md](../AZURE_CLASSIFIER_SETUP.md). Tidak ada klaim
+Rincian operasional: [snapshot setup Azure historis](../../archive/operations/AZURE_CLASSIFIER_SETUP_2026-11-22.md). Tidak ada klaim
 seluruh S2–S4 atau cloud user-data acceptance selesai karena setup provider ini.

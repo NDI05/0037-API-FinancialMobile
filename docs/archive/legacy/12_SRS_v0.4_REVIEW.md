@@ -1,11 +1,14 @@
 > Catatan 24 November 2026: dokumen ini disalin dari repo Android (snapshot `cd0f91a`) agar repo backend berdiri sendiri. Tautan ke dokumen yang tidak tersedia di repo ini diarahkan ke repo Android.
 
 # PAM SRS v0.4 — versi review
+> Arsip review requirement lama. SRS v0.7 adalah baseline yang sudah dikumpulkan; register/kandidat revisi yang lebih baru tidak otomatis menjadi perilaku backend.
+
+
 
 **Baseline arsip. Target terkini adalah SRS v0.5 Azure LLM:**
 [DOCX](https://github.com/NDI05/0037_FinancialMobile/blob/main/docs/specifications/PAM_SRS_v0.5_Azure_LLM.docx) /
 [PDF](https://github.com/NDI05/0037_FinancialMobile/blob/main/docs/specifications/PAM_SRS_v0.5_Azure_LLM.pdf), dengan
-[CR-004](changes/CR_004_AZURE_LLM_CATEGORIZATION.md). Arah Azure for Students dan klasifikasi
+[CR-004](../../product/changes/CR_004_AZURE_LLM_CATEGORIZATION.md). Arah Azure for Students dan klasifikasi
 LLM diminta pemilik pada 22 November 2026. Merchant hanya boleh keluar melalui purpose/schema
 classifier yang baru; aturan analisis agregat FR-35 tetap dibatasi. Kontrak v0.4 di bawah menjadi
 baseline historis bila bertentangan dengan perubahan v0.5 yang dinyatakan secara eksplisit.

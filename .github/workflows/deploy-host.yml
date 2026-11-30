@@ -1,6 +1,6 @@
 name: deploy-host
 
-# Deploy otomatis ke VM Azure (host UAT) setiap main lulus test.
+# Deploy otomatis ke VM Azure (host UAT) ketika perubahan aplikasi di main lulus test.
 # Rahasia yang dibutuhkan di repo:
 #   DEPLOY_HOST      IP/domain VM (tanpa https)
 #   DEPLOY_USER      user SSH (pam)
@@ -9,6 +9,13 @@ name: deploy-host
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - 'docs/**'
+      - 'README.md'
+      - 'AGENTS.md'
+      - '**/*.md'
+      # Workflow-only updates can be verified with a manual dispatch.
+      - '.github/workflows/deploy-host.yml'
   workflow_dispatch:
 
 concurrency:

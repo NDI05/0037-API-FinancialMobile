@@ -1,4 +1,5 @@
-> Catatan 24 November 2026: dokumen ini disalin dari repo Android (snapshot `cd0f91a`) agar repo backend berdiri sendiri. Tautan ke dokumen yang tidak tersedia di repo ini diarahkan ke repo Android.
+> Arsip operasional — snapshot 22 November 2026, disalin dari repo Android. Saat itu runbook menyebut `scripts/azure/classification_smoke.py`; jalur tersebut tidak ada pada snapshot backend standalone yang ditinjau. Jangan jalankan perintah lama dari dokumen ini. Lihat source classifier `internal/categoryllm/`, `.env.example`, dan status terbaru sebelum tindakan.
+
 
 # Setup Azure — PAM merchant classifier
 

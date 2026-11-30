@@ -1,5 +1,8 @@
 # Kontrak Gmail API — klien Android ↔ backend Go (draf PM, 24 Nov 2026)
 
+> Status: kontrak endpoint Gmail; source ditinjau pada 30 November 2026. Scope dokumen terbatas ke Gmail dan belum menjadi kontrak seluruh API PAM. Periksa handler, test, dan profil config aktif sebelum menjalankan UAT atau mengklaim status cloud.
+
+
 Status: **kontrak kerja**. Pemilik kontrak: repo `0037-Backend-Financial`. Perubahan kontrak
 harus disepakati PM dan dicatat di sini beserta versinya.
 
@@ -126,7 +129,7 @@ klien lama; Android wajib memakai field/endpoint baru untuk UAT HP fisik.
   mode ini; pada mode polling nilainya boleh kosong dan diabaikan.
 - Koneksi lama yang masih memiliki watch dari mode push: pada mode polling watch tidak
   diperpanjang dan dianggap kedaluwarsa; cursor/riwayat transaksi dipertahankan, tidak ada
-  reset. Transisi push → polling didokumentasikan di `GMAIL_API_SETUP.md`.
+  reset. Transisi push → polling didokumentasikan di [`docs/operations/GMAIL_API_SETUP.md`](../../operations/GMAIL_API_SETUP.md).
 
 ### 9.2 Endpoint status (diperluas)
 

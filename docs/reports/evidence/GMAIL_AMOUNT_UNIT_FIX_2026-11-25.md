@@ -3,7 +3,7 @@
 **Commit:** `d42d7c4` (`fix(gmail): parse Livin amounts as minor units and repair imported rows`)
 **Repo:** `0037-Backend-Financial` · **Build diverifikasi:** `/tmp/pam-api-d42d7c4`
 sha256 `4c88bc46d323825784f768a5fc99a2b3a5c0f4e5f2c4a09141bafae5758bc48f`
-**Basis:** `docs/API_CONTRACT.md:23` — nominal selalu integer **minor IDR (1/100 rupiah)**.
+**Basis:** `docs/archive/legacy/API_CONTRACT_v0.4_REVIEW_DRAFT.md:23` — nominal selalu integer **minor IDR (1/100 rupiah)**.
 
 ## Gejala yang dilaporkan pemilik
 

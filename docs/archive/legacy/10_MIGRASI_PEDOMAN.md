@@ -1,6 +1,9 @@
 > Catatan 24 November 2026: dokumen ini disalin dari repo Android (snapshot `cd0f91a`) agar repo backend berdiri sendiri. Tautan ke dokumen yang tidak tersedia di repo ini diarahkan ke repo Android.
 
 # Rancangan kepatuhan PAM dengan Turso Free
+> Arsip rancangan 21 November 2026. Status sumber/backend dalam dokumen ini mendahului repo Go standalone; gunakan source dan migrasi saat ini untuk perilaku runtime.
+
+
 
 Diperbarui 21 November 2026. Menggantikan rancangan MySQL pada 20 November.
 

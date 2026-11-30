@@ -48,21 +48,22 @@ Billing tanpa keputusan pemilik.
 5. **Jalankan backend UAT lokal** (lihat bagian 3), lalu **UAT dari Android Studio** pada HP
    fisik (lihat panduan Android). Backend hanya mendengarkan di loopback; jangan membuka port
    ke internet, jangan memakai reverse proxy publik.
-6. **Cek kesiapan otomatis sebelum Run** (dari root repo Android, read-only, tanpa secret):
+6. **Cek kesiapan otomatis sebelum Run** ([script di repo Android](https://github.com/NDI05/0037_FinancialMobile/blob/main/scripts/verify/uat_readiness.sh); jalankan dari root repo Android, read-only, tanpa secret):
    ```bash
+   # Jalankan dari root repo Android setelah APK tersedia.
    ./scripts/verify/uat_readiness.sh --backend-url http://127.0.0.1:18090 \
      --apk app/build/outputs/apk/debug/app-debug.apk
    ```
    Exit `0` = prasyarat otomatis siap; `2` = daftar prasyarat yang kurang; `1` = gagal teknis.
    Gate Gmail live (G25) dan Rp0 (G29/G37) tetap dilaporkan terpisah; SSO/onboarding mengikuti
-   `pam-app/docs/GOOGLE_SSO_OWNER_SETUP.md` (gate G36).
+   [panduan owner Google SSO di repo Android](https://github.com/NDI05/0037_FinancialMobile/blob/main/docs/GOOGLE_SSO_OWNER_SETUP.md) (gate G36).
 
 ## 3. Menjalankan backend UAT
 
 ```bash
 set -a; . ~/.config/pam/gmail-uat.env; set +a
 cd <workspace>/0037-Backend-Financial
-PAM_GOROOT=<workspace>/pam-app/.toolchain/go ./scripts/go.sh run ./cmd/api
+./scripts/go.sh run ./cmd/api
 ```
 
 Profil privat sudah berisi `APP_ENV=development`, `GMAIL_MODE=polling`,
