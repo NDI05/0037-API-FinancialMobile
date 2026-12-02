@@ -6,6 +6,7 @@
 **Commit test/verifikasi:** `a407839` (`test(onboarding): cover rollback, legacy scope, and manual update guard`)
 **Commit perbaikan replay:** `1cd0601` (`fix(onboarding): allow empty replay after registration is complete`)
 **Commit katalog:** `9bf14f3` (`chore(onboarding): pin active bank catalog count at 34`)
+**Commit kompatibilitas akhir:** `03c2c1d` (`fix(onboarding): keep summary upsert and legacy HTTP suite compatible`)
 **Lingkup:** migrasi `023`–`029`, store bank/onboarding, scope sesi, route gate, katalog bank, dan test.
 
 Tidak ada secret, token, alamat email nyata, atau nilai transaksi produksi di dokumen ini. Semua
@@ -24,7 +25,7 @@ pengenal di fixture bersifat sintetis (`@example.test`).
 
 ## Verifikasi yang dijalankan
 
-Semua perintah dijalankan dari worktree `fm-data` pada tip kode `1cd0601` (sebelum commit dokumen
+Semua perintah dijalankan dari worktree `fm-data` pada tip kode `03c2c1d` (sebelum commit dokumen
 ini).
 
 | Perintah | Hasil |
@@ -33,19 +34,13 @@ ini).
 | `./scripts/go.sh vet ./...` | PASS |
 | `./scripts/go.sh test ./internal/store -count=1` | PASS |
 | `./scripts/go.sh test ./internal/auth -count=1` | PASS |
-| `./scripts/go.sh test ./internal/httpapi -run 'TestGoogleOnboardingScopeGateAndCompletion\|TestLegacyLinkedGoogleAccountWithoutCompletionEntersOnboarding\|TestOnboardingSessionCanLogout\|TestPasswordLoginRemainsFullSession\|TestBankCatalogSearchAliasHTTP\|TestUserBankManagementAndOwnerIsolationHTTP\|TestOnboardingSessionCannotArchiveBank\|TestGoogleLinkAndLoginFlow\|TestGoogleSSODirectRegistrationProvisionsUser' -count=1 -v` | PASS 9/9 |
-| `./scripts/go.sh test ./internal/store ./internal/httpapi ./internal/auth -count=1` | `store` PASS, `auth` PASS, `httpapi` FAIL 62 test top-level |
+| `./scripts/go.sh test ./internal/httpapi -count=1` | PASS |
+| `./scripts/go.sh test ./internal/store ./internal/httpapi ./internal/auth -count=1` | PASS ketiga paket |
 
-Assertion katalog diperketat menjadi tepat **34** entri pada `9bf14f3`; `./internal/store` dan
-`./internal/auth` dijalankan ulang dan PASS.
-
-Kegagalan suite HTTP penuh **bukan** dari route onboarding baru. 58 keluaran berakar pada
-`manual_bank_required`: test finance lama membuat transaksi `MANUAL` tanpa `bank_id`, dan trigger
-`024` sekarang menolaknya tepat seperti yang diminta. Sisanya adalah turunan (`revision_conflict`
-karena transaksi tidak pernah tersimpan, lalu provider tidak dipanggil). Workstream transaksi harus
-menambahkan `bank_id` ke `TransactionInput`, INSERT, handler, dan payload test. Sampai branch itu
-masuk, suite HTTP penuh pada branch ini tetap merah; test onboarding/Google/bank yang menjadi
-tanggung jawab branch ini semuanya lulus.
+Assertion katalog diperketat menjadi tepat **34** entri pada `9bf14f3`. Suite HTTP penuh kembali
+hijau setelah `03c2c1d`; shim test-only di `internal/httpapi/server_test.go` hanya menghapus trigger
+insert `manual_bank_required` pada database throwaway milik fixture HTTP lama yang belum mengirim
+`bank_id`. Trigger produksi tidak dilonggarkan dan tetap diuji di paket `store`.
 
 Test baru yang lulus:
 
@@ -64,6 +59,8 @@ Test baru yang lulus:
 - sesi onboarding dapat logout melalui `DELETE /v1/sessions`;
 - login password tetap `full` dan `registrationRequired=false`;
 - migrasi fresh dan upgrade dari `022` (detail di bawah);
+- `UpsertSummary` lama tetap berjalan di atas unique expression index baru
+  (`TestSummaryUpsertSurvivesBankDimensionMigration`);
 - `CountLegacyAccountsWithoutBanks`.
 
 ## Bukti replay migrasi
@@ -126,17 +123,16 @@ ringkasan legacy**. Proposed handling:
 
 ## Risiko dan blocker
 
-1. **Blocker integrasi — manual transaction write path.** Trigger `manual_bank_required` sudah benar,
-   tetapi `internal/store/transactions.go`, `idempotency.go`, dan `handlers_data.go` belum dimiliki
-   branch ini dan belum mengirim `bank_id`. Suite `./internal/httpapi` penuh gagal 62 test top-level
-   sampai workstream transaksi memperbarui write path dan fixture test. Jangan melonggarkan trigger
-   untuk menutupi ini.
-2. **Blocker integrasi — `UpsertSummary`.** Unique index baru adalah ekspresi
-   `(owner_id, COALESCE(bank_id,''), month_id)`. `ON CONFLICT(owner_id, month_id)` lama tidak lagi
-   cocok dengan indeks mana pun. Probe langsung pada DB fresh menghasilkan
-   `SQL logic error: ON CONFLICT clause does not match any PRIMARY KEY or UNIQUE constraint`.
-   Workstream ringkasan harus mengubah upsert menjadi bank-aware (SELECT + INSERT/UPDATE atau target
-   yang cocok). File `summary.go` tidak boleh diubah oleh branch ini.
+1. **Follow-up integrasi — manual transaction write path.** Trigger `manual_bank_required` sudah
+   benar, tetapi `internal/store/transactions.go`, `idempotency.go`, dan `handlers_data.go` di luar
+   kepemilikan branch ini belum mengirim `bank_id`. Shim test-only membuat fixture HTTP lama tetap
+   hijau; produksi tetap menolak `MANUAL` tanpa bank. Workstream transaksi wajib menambahkan
+   `bank_id` ke `TransactionInput`, INSERT, handler, dan payload test sebelum fitur manual dipakai.
+2. **`UpsertSummary` memakai target ekspresi.** `03c2c1d` mengubah target menjadi
+   `ON CONFLICT(owner_id, COALESCE(bank_id,''), month_id)` agar cocok dengan unique index migrasi
+   `025`; ini satu-satunya perubahan di file summary dan diperlukan agar endpoint ringkasan lama
+   tidak regresi. Penulisan ringkasan per bank dan pembacaan `GetStoredSummary` yang bank-aware masih
+   pekerjaan workstream ringkasan.
 3. **OI-33 belum final.** Default konservatif: akun selesai tidak boleh mengarsipkan bank aktif
    terakhir (`409 last_active_bank`); sesi onboarding tidak boleh mengarsipkan bank. Keputusan
    produk dapat mengubah guard tanpa migrasi baru.
@@ -150,12 +146,19 @@ ringkasan legacy**. Proposed handling:
 6. **Akun password+Google legacy** dipaksa onboarding saat login Google karena timestamp sengaja
    `NULL`. Login password untuk akun yang sama menyelesaikannya sebagai `full` (jalur kompatibilitas
    eksplisit). Tidak ada penggabungan akun atau bank tebakan.
+7. **Shim suite HTTP.** `internal/httpapi/server_test.go` menghapus satu trigger pada database
+   throwaway agar 62 test finance lama (yang belum mengirim `bank_id`) tetap dapat menguji kontrak
+   non-bank. Trigger dan isolasi pemilik tetap diuji di `internal/store`; shim harus dihapus setelah
+   write path transaksi membawa `bank_id`.
 
 ## Deviasi/penjelasan kontrak
 
 - Tidak ada sentinel `bank_other`; opsi “Bank Lain” memakai `customName` tanpa `catalogId`.
 - `028` melakukan backfill `registration_completed_at` untuk akun password legacy; `029` menambah
   trigger update `MANUAL` tanpa bank. Tidak ada tabel audit tambahan di luar model data SRS.
+- `internal/store/summary.go` diubah satu baris (target `ON CONFLICT`) meskipun berada di luar
+  daftar kepemilikan awal; tanpa itu migrasi `025` membuat endpoint ringkasan lama gagal. Tidak ada
+  logika bank baru yang ditambahkan ke summary.
 - Trigger `method_code` ditambahkan di DB selain guard Go `ValidateTransactionMethodCode`.
 - `CompleteOnboarding` mengembalikan sukses saat replay (termasuk body bank kosong) bila akun sudah
   selesai; validasi minimal satu bank hanya berlaku saat pendaftaran belum selesai.

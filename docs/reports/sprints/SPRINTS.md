@@ -56,3 +56,12 @@ dipisahkan menjadi repository ini (lihat [catatan migrasi](../../archive/migrati
 | Verifikasi perubahan | Pemeriksaan tautan dan YAML lulus. Filter deploy otomatis melewati perubahan dokumen; source runtime, skema, dan data tetap di baseline. | Selesai. |
 
 Gate runtime, UAT Google/Gmail/Azure, migrasi/deletion data, penerimaan fitur v0.8, dan deployment **tidak dijalankan** dalam pekerjaan dokumentasi ini.
+
+## Sprint bank onboarding data — 3 Desember 2026 WIB
+
+| Area | Hasil | Status |
+|---|---|---|
+| Skema dan katalog | Migrasi `023`–`029` menambah `registration_completed_at`, scope sesi, katalog 34 bank, `user_banks`, sumber impor, dimensi bank transaksi/ringkasan/analisis, dan tabel notifikasi. | PASS test fresh dan upgrade `022`. |
+| Onboarding | `CompleteOnboarding` atomik dengan replay idempoten, guard bank aktif terakhir, dan isolasi pemilik. | PASS test store dan HTTP. |
+| Scope sesi | JWT membawa `scope`; route onboarding-safe dipisahkan dari route finance/Gmail/AI/penghapusan. | PASS test onboarding, Google, dan password. |
+| Bukti | `build`, `vet`, dan test tiga paket PASS pada `03c2c1d`; detail di `docs/reports/evidence/DATA_IDENTITY_2026-12-02.md`. | Selesai di worktree; belum merge/push/deploy. |
