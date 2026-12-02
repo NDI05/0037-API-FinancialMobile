@@ -21,6 +21,10 @@ func ParseBRINotification(decoded DecodedMessage) ParsedNotification {
 		Direction:   inferDirection(haystack),
 		Description: truncate(sanitize(decoded.Subject), 200),
 	}
+	if !looksLikeBRI(haystack) {
+		result.Reason = ReasonUnsupportedTemplate
+		return result
+	}
 	method := briMethod(haystack)
 	result.MethodCode = method
 	if method == "" {
@@ -82,6 +86,14 @@ func ParseBRINotification(decoded DecodedMessage) ParsedNotification {
 		result.Description = truncate("Pembayaran ke "+result.MerchantLabel, 200)
 	}
 	return result
+}
+
+func looksLikeBRI(haystack string) bool {
+	if hasAny(haystack, "livin", "transaction summary") {
+		return false
+	}
+	return hasAny(haystack, "brimo", "pembelian qris", "pemindahan dana",
+		"transfer bank bri", "transfer bi-fast")
 }
 
 func briMethod(haystack string) string {

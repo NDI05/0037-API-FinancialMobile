@@ -154,6 +154,12 @@ func ParseLivinNotification(decoded DecodedMessage) ParsedNotification {
 		result.Reason = reason
 		return result
 	}
+	// A template is only importable when it proves the successful posting state. A QRIS mention or
+	// a bank name alone is not success.
+	if !successPattern.MatchString(haystack) {
+		result.Reason = ReasonStatusUnproven
+		return result
+	}
 	reference := ""
 	if match := referencePattern.FindStringSubmatch(decoded.Subject + "\n" + decoded.Text); match != nil {
 		reference = strings.TrimSpace(match[1])
@@ -202,6 +208,12 @@ func ParseLivinNotification(decoded DecodedMessage) ParsedNotification {
 }
 
 func looksLikeLivin(haystack string) bool {
+	// Reject another bank's template before accepting a shared phrase such as "QRIS" or
+	// "Transaksi Berhasil". The source gate already picks the parser from the sender row; this
+	// second check keeps a mislabelled body from crossing templates.
+	if hasAny(haystack, "brimo transaction details", "transaction summary") {
+		return false
+	}
 	if strings.Contains(haystack, "livin") {
 		return true
 	}

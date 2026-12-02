@@ -20,6 +20,10 @@ func ParseJagoNotification(decoded DecodedMessage) ParsedNotification {
 		Direction:   inferDirection(haystack),
 		Description: truncate(sanitize(decoded.Subject), 200),
 	}
+	if !looksLikeJago(haystack) {
+		result.Reason = ReasonUnsupportedTemplate
+		return result
+	}
 	method := jagoMethod(haystack)
 	result.MethodCode = method
 	if method == "" {
@@ -69,6 +73,13 @@ func ParseJagoNotification(decoded DecodedMessage) ParsedNotification {
 		result.Description = truncate("Pembayaran ke "+result.MerchantLabel, 200)
 	}
 	return result
+}
+
+func looksLikeJago(haystack string) bool {
+	if hasAny(haystack, "livin", "brimo") {
+		return false
+	}
+	return hasAny(haystack, "transaction summary", "you have made a")
 }
 
 func jagoMethod(haystack string) string {

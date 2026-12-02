@@ -181,6 +181,12 @@ func TestSourceGateRejectCases(t *testing.T) {
 			"Transfer ke Rekening Sendiri\n" + base, ReasonOwnAccountTransfer},
 		{"unsupported template", "Newsletter",
 			"Promo bulan ini\n" + base, ReasonTemplateUnknown},
+		{"cross-bank template", "Pembayaran QRIS Berhasil",
+			"BRImo Transaction Details\nPenerima: TOKO CONTOH\nJumlah: Rp10.000\n" +
+				"Tanggal: 10 Nov 2026 09:30:45\n", ReasonTemplateUnknown},
+		{"success unproven", "Pembayaran QRIS",
+			"QRIS\nPenerima: TOKO CONTOH\nJumlah: Rp10.000\n" +
+				"Tanggal: 10 Nov 2026 09:30:45\n", ReasonStatusUnproven},
 		{"missing amount", "Pembayaran Berhasil",
 			"Penerima: TOKO CONTOH\nTanggal: 10 Nov 2026 09:30:45\n", ReasonAmountMissing},
 		{"ambiguous amount", "Pembayaran Berhasil",
