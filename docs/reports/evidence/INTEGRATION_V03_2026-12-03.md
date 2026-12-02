@@ -46,6 +46,7 @@ Test tambahan yang lulus di integrasi: `TestBankWritesBlockedDuringDeletion`, `T
 | --- | --- | --- |
 | Traceability matrix | [`QA_ACCEPTANCE_2026-12-03.md`](QA_ACCEPTANCE_2026-12-03.md) | Selesai; PASS/PARTIAL/NOT RUN eksplisit |
 | ERD dan data dictionary | [`../../architecture/ERD_DATA_DICTIONARY_V03.md`](../../architecture/ERD_DATA_DICTIONARY_V03.md) | Selesai dari migrasi `001`–`029` |
+| Rencana identitas proyek | [`../../architecture/PROJECT_IDENTITY_PLAN_V03.md`](../../architecture/PROJECT_IDENTITY_PLAN_V03.md) | Inventaris selesai; **tidak ada perubahan applicationId/namespace/label/deep link/JWT** |
 | Daftar migrasi | `internal/store/migrations/001.sql`–`029.sql`; ringkasan di ERD §2 | Selesai |
 | Build/recovery | [`QA_ACCEPTANCE_2026-12-03.md`](QA_ACCEPTANCE_2026-12-03.md) §6 | Selesai |
 | OpenAPI | `internal/httpapi/openapi.json`; [`../../specifications/contracts/FINANCE_MOBILE_V03_OPENAPI.md`](../../specifications/contracts/FINANCE_MOBILE_V03_OPENAPI.md) | Selesai |
@@ -77,6 +78,7 @@ Test tambahan yang lulus di integrasi: `TestBankWritesBlockedDuringDeletion`, `T
 3. **Data legacy tanpa bank** — 2 akun/2 transaksi pada fixture; perlu keputusan pemetaan atau edit manual. Tidak ada tebakan otomatis.
 4. **Jago** — bukti tambahan sebelum source diaktifkan.
 5. **Provider** — konfigurasi Google/Gmail/Azure/FCM, plafon biaya, dan perangkat UAT.
+6. **Identitas produk** — label tetap `PAM` atau menjadi `Finance Mobile`; keputusan package/deep link/JWT dan inkonsistensi `JWT_ISSUER` ada di [rencana identitas](../../architecture/PROJECT_IDENTITY_PLAN_V03.md). Tidak ada rename yang dijalankan.
 
 ## 6. Batas klaim
 

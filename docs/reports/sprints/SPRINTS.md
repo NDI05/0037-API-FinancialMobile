@@ -95,4 +95,5 @@ Gate runtime, UAT Google/Gmail/Azure, migrasi/deletion data, penerimaan fitur v0
 | Merge | Data `18a23f7` + tindak lanjut `0a90719`, Gmail `7fc37fb`, Domain `2042ca2`, QA `25537bc` masuk berurutan. | Selesai di branch integrasi. |
 | Verifikasi ulang | `build`, `vet`, `test ./...` PASS pada `0a90719`; migrasi fresh/upgrade `022` dan OpenAPI/Swagger PASS. | PASS lokal. |
 | Handoff | Traceability, ERD/data dictionary, OpenAPI, dan laporan integrasi tersedia; gate eksternal dinyatakan NOT RUN. | Selesai. |
+| Identitas | Inventaris label `PAM`, `com.pam.recap`, `pam://gmail`, modul/binary/JWT/deploy, dan dampak rename; tidak ada perubahan identitas. | Selesai; rename menunggu keputusan pemilik. |
 | Batas | Tidak ada merge ke `main`, deploy, atau perubahan database produksi. | Menunggu otorisasi pemilik. |

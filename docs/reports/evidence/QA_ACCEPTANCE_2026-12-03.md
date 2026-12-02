@@ -125,9 +125,10 @@ DATABASE_URL="file:/tmp/pam-qa.db" PORT=8080 ./scripts/go.sh run ./cmd/api
 - Spesifikasi: `internal/httpapi/openapi.json`
 - Dokumentasi kontrak: [`docs/specifications/contracts/FINANCE_MOBILE_V03_OPENAPI.md`](../../specifications/contracts/FINANCE_MOBILE_V03_OPENAPI.md)
 - ERD/data dictionary: [`docs/architecture/ERD_DATA_DICTIONARY_V03.md`](../../architecture/ERD_DATA_DICTIONARY_V03.md)
+- Rencana identitas proyek: [`docs/architecture/PROJECT_IDENTITY_PLAN_V03.md`](../../architecture/PROJECT_IDENTITY_PLAN_V03.md) — inventaris saja; tidak ada perubahan `applicationId`/namespace/label/deep link/JWT
 
 Recovery: migrasi hanya maju. Untuk rollback, pulihkan backup database sebelum migrasi; jangan menghapus baris `schema_migrations`. Uji upgrade selalu dari salinan database, bukan database produksi.
 
 ## 7. Keselarasan Android
 
-Repo Android `pam-app` pada `536c94e` belum memanggil route bank/onboarding/notifikasi. Perubahan backend bersifat aditif: route, field, dan status lama tetap ada; tidak ada perubahan source Android di lane ini. Karena itu kompilasi, smoke emulator, dan UAT perangkat **NOT RUN** dan tidak diklaim lulus.
+Repo Android `pam-app` pada `536c94e` belum memanggil route bank/onboarding/notifikasi. Perubahan backend bersifat aditif: route, field, dan status lama tetap ada; tidak ada perubahan source Android di lane ini. Identitas Android juga tidak diubah: `applicationId`/namespace tetap `com.pam.recap` (debug `com.pam.recap.debug`), label tetap `PAM`, dan deep link tetap `pam://gmail/connected`; rencana pemisahan nama produk ada di [PROJECT_IDENTITY_PLAN_V03.md](../../architecture/PROJECT_IDENTITY_PLAN_V03.md). Karena itu kompilasi, smoke emulator, dan UAT perangkat **NOT RUN** dan tidak diklaim lulus.
