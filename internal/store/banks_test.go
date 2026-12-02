@@ -79,6 +79,18 @@ func TestBankCatalogSearchCaseInsensitiveAndImportSupport(t *testing.T) {
 			items[0].ImportSupport)
 	}
 
+	// Inactive catalog rows never reach the picker, even when the alias matches.
+	if _, err := s.DB.ExecContext(ctx, `UPDATE bank_catalog SET active = 0 WHERE id = 'bank_btpn'`); err != nil {
+		t.Fatal(err)
+	}
+	items, _, err = s.ListBankCatalog(ctx, "jenius", 10, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 0 {
+		t.Fatalf("inactive bank reached the catalog: %#v", items)
+	}
+
 	// stable code search is case-insensitive too.
 	items, _, err = s.ListBankCatalog(ctx, "mandiri", 10, "")
 	if err != nil {
@@ -138,6 +150,11 @@ func TestAddUserBankIsIdempotentAndOwnerScoped(t *testing.T) {
 	if first.DisplayName != "Bank Mandiri" || first.LabelSnapshot != "Bank Mandiri" ||
 		first.StableCode != "MANDIRI" || first.ImportSupport.Transfer {
 		t.Fatalf("catalog bank = %#v", first)
+	}
+	// The schema owns the catalog/custom XOR invariant even if a future write path bypasses Go.
+	if _, err := s.DB.ExecContext(ctx, `UPDATE user_banks SET custom_name = 'both'
+		WHERE owner_id = ? AND bank_id = ?`, ownerA.OwnerID, first.BankID); err == nil {
+		t.Fatal("catalog bank accepted a custom name")
 	}
 	custom, created, err := s.AddUserBank(ctx, ownerA.OwnerID,
 		BankSelection{CustomName: "  Koperasi Contoh  "})
@@ -236,6 +253,39 @@ func TestUpdateUserBankRenamesCustomAndGuardsLastActive(t *testing.T) {
 		BankSelection{CatalogID: "bank_mandiri"})
 	if err != nil || created || restored.BankID != mandiri.BankID || !restored.IsActive() {
 		t.Fatalf("restore = %#v created=%v err=%v", restored, created, err)
+	}
+}
+
+func TestPendingDeletionBlocksBankWrites(t *testing.T) {
+	s, ctx := newSSOStore(t)
+	account := newOnboardingAccount(t, s, ctx, "deleting-bank@example.test")
+	sessionID := newOnboardingSession(t, s, ctx, account.OwnerID)
+	now := time.Now().UTC()
+	if _, err := s.DB.ExecContext(ctx, `INSERT INTO deletion_requests
+		(id, owner_id, state, sla_days, requested_at, created_at)
+		VALUES ('del-bank-1', ?, 'PENDING', 30, ?, ?)`,
+		account.OwnerID, nowString(now), nowString(now)); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.AddUserBank(ctx, account.OwnerID,
+		BankSelection{CatalogID: "bank_mandiri"}); !errors.Is(err, ErrDeletionInProgress) {
+		t.Fatalf("add during deletion err = %v", err)
+	}
+	if _, err := s.CompleteOnboarding(ctx, account.OwnerID, sessionID, []BankSelection{
+		{CatalogID: "bank_mandiri"},
+	}, now); !errors.Is(err, ErrDeletionInProgress) {
+		t.Fatalf("complete during deletion err = %v", err)
+	}
+	// Seed a bank directly so the update guard can be reached without AddUserBank.
+	if _, err := s.DB.ExecContext(ctx, `INSERT INTO user_banks
+		(owner_id, bank_id, catalog_id, label_snapshot, selected_at, updated_at)
+		VALUES (?, 'ub_del_1', 'bank_mandiri', 'Bank Mandiri', ?, ?)`,
+		account.OwnerID, nowString(now), nowString(now)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.UpdateUserBank(ctx, account.OwnerID, "ub_del_1", nil, boolPtr(true)); !errors.Is(err,
+		ErrDeletionInProgress) {
+		t.Fatalf("update during deletion err = %v", err)
 	}
 }
 

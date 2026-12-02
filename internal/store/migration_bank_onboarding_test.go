@@ -176,6 +176,12 @@ func TestUpgradeFrom022PreservesLegacyDataAndLeavesBanksNull(t *testing.T) {
 		googleOwner, "legacy-google@example.test", nowString(now), nowString(now)); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := raw.ExecContext(ctx, `INSERT INTO auth_sessions
+		(id, owner_id, family_id, created_at, last_seen_at, expires_at)
+		VALUES ('sess_legacy', ?, 'fam_legacy', ?, ?, ?)`,
+		passwordOwner, nowString(now), nowString(now), nowString(now.Add(time.Hour))); err != nil {
+		t.Fatal(err)
+	}
 	const txSQL = `INSERT INTO transactions
 		(id, owner_id, direction, source, amount_minor, currency, event_at_ms, month_id,
 		 fingerprint, category_origin, sensitive_ciphertext, sensitive_iv, sensitive_tag,
@@ -270,6 +276,14 @@ func TestUpgradeFrom022PreservesLegacyDataAndLeavesBanksNull(t *testing.T) {
 	}
 	if googleCompleted.Valid {
 		t.Fatal("legacy Google-linked account must stay onboarding-incomplete")
+	}
+	var legacyScope string
+	if err := db.QueryRowContext(ctx, `SELECT scope FROM auth_sessions WHERE id = 'sess_legacy'`).
+		Scan(&legacyScope); err != nil {
+		t.Fatal(err)
+	}
+	if legacyScope != "full" {
+		t.Fatalf("legacy session scope = %q, want full", legacyScope)
 	}
 	s := New(db, make([]byte, 32), 1)
 	legacy, err := s.CountLegacyAccountsWithoutBanks(ctx)
