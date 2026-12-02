@@ -62,6 +62,8 @@ set -a; . ./.env; set +a
 
 - Liveness: `GET /healthz`
 - Kesiapan database: `GET /readyz`
+- OpenAPI 3.0.3: `GET /openapi.json` (sumber: [`internal/httpapi/openapi.json`](internal/httpapi/openapi.json))
+- Swagger UI lokal: <http://localhost:8080/docs>
 - Detail konfigurasi: [`.env.example`](.env.example) dan [panduan Gmail](docs/operations/GMAIL_API_SETUP.md)
 
 ## Integrasi Gmail dan SSO

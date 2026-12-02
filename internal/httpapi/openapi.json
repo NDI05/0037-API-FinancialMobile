@@ -1,0 +1,524 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Finance Mobile v0.3 backend",
+    "version": "0.3.0",
+    "description": "Runtime contract for the PAM/Finance Mobile Go backend. Generated from the route table in internal/httpapi/server.go and validated by TestOpenAPICoversActualRoutes. Synthetic examples only; no production data.",
+    "contact": {"name": "PAM backend"}
+  },
+  "servers": [{"url": "http://localhost:8080", "description": "Local/QA only"}],
+  "tags": [
+    {"name": "Health"},
+    {"name": "Auth"},
+    {"name": "Banks"},
+    {"name": "Onboarding"},
+    {"name": "Consents"},
+    {"name": "Categories"},
+    {"name": "Transactions"},
+    {"name": "Summaries"},
+    {"name": "Analyses"},
+    {"name": "Deletion"},
+    {"name": "Notifications"},
+    {"name": "Gmail"},
+    {"name": "Retention"},
+    {"name": "Import jobs"},
+    {"name": "Category jobs"}
+  ],
+  "security": [{"bearerAuth": []}],
+  "paths": {
+    "/healthz": {
+      "get": {
+        "tags": ["Health"], "operationId": "health", "security": [],
+        "summary": "Liveness probe",
+        "responses": {"200": {"description": "Process is up", "content": {"application/json": {"schema": {"type": "object", "properties": {"status": {"type": "string", "example": "ok"}}}}}}}
+      }
+    },
+    "/readyz": {
+      "get": {
+        "tags": ["Health"], "operationId": "ready", "security": [],
+        "summary": "Readiness probe (database reachable)",
+        "responses": {
+          "200": {"description": "Ready", "content": {"application/json": {"schema": {"type": "object", "properties": {"status": {"type": "string", "example": "ready"}}}}}},
+          "503": {"$ref": "#/components/responses/ServiceUnavailable"}
+        }
+      }
+    },
+    "/v1/accounts": {
+      "post": {
+        "tags": ["Auth"], "operationId": "registerAccount", "security": [],
+        "summary": "Register a password account (legacy path)",
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "required": ["email", "password", "displayName"], "properties": {"email": {"type": "string", "format": "email", "example": "synthetic@example.test"}, "password": {"type": "string", "format": "password"}, "displayName": {"type": "string", "example": "Synthetic User"}}}}}},
+        "responses": {
+          "201": {"description": "Account created", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AuthSession"}}}},
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "409": {"$ref": "#/components/responses/Conflict"}
+        }
+      }
+    },
+    "/v1/sessions": {
+      "post": {
+        "tags": ["Auth"], "operationId": "login", "security": [],
+        "summary": "Password login",
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "required": ["email", "password"], "properties": {"email": {"type": "string", "format": "email"}, "password": {"type": "string", "format": "password"}}}}}},
+        "responses": {
+          "201": {"description": "Session issued", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AuthSession"}}}},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "429": {"$ref": "#/components/responses/TooManyRequests"}
+        }
+      },
+      "delete": {
+        "tags": ["Auth"], "operationId": "logout",
+        "summary": "Revoke the current session",
+        "responses": {"204": {"description": "Session revoked"}, "401": {"$ref": "#/components/responses/Unauthorized"}}
+      }
+    },
+    "/v1/sessions/refresh": {
+      "post": {
+        "tags": ["Auth"], "operationId": "refreshSession", "security": [],
+        "summary": "Rotate a refresh token",
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "required": ["refreshToken"], "properties": {"refreshToken": {"type": "string"}}}}}},
+        "responses": {
+          "200": {"description": "Replacement session", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AuthSession"}}}},
+          "401": {"$ref": "#/components/responses/Unauthorized"}
+        }
+      }
+    },
+    "/v1/auth/google/nonce": {
+      "get": {
+        "tags": ["Auth"], "operationId": "googleNonce", "security": [],
+        "summary": "Issue a single-use Google nonce",
+        "responses": {
+          "200": {"description": "Nonce", "content": {"application/json": {"schema": {"type": "object", "properties": {"nonce": {"type": "string"}, "expiresAt": {"type": "string", "format": "date-time"}, "expiresInSeconds": {"type": "integer", "example": 600}}}}}},
+          "503": {"$ref": "#/components/responses/ServiceUnavailable"}
+        }
+      }
+    },
+    "/v1/auth/google": {
+      "post": {
+        "tags": ["Auth"], "operationId": "googleLogin", "security": [],
+        "summary": "Login or register with a verified Google ID token",
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "required": ["idToken", "nonce"], "properties": {"idToken": {"type": "string"}, "nonce": {"type": "string"}}}}}},
+        "responses": {
+          "200": {"description": "Onboarding or full session", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AuthSession"}}}},
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"description": "account_inactive or google_email_unverified", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+          "409": {"description": "google_identity_conflict or google_identity_not_linked", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+          "429": {"$ref": "#/components/responses/TooManyRequests"},
+          "503": {"$ref": "#/components/responses/ServiceUnavailable"}
+        }
+      }
+    },
+    "/v1/auth/google/link": {
+      "post": {
+        "tags": ["Auth"], "operationId": "googleLink",
+        "summary": "Link a verified Google identity to the current owner",
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "required": ["idToken", "nonce"], "properties": {"idToken": {"type": "string"}, "nonce": {"type": "string"}}}}}},
+        "responses": {
+          "200": {"description": "Linked", "content": {"application/json": {"schema": {"type": "object", "properties": {"linked": {"type": "boolean", "example": true}, "googleLinked": {"type": "boolean", "example": true}}}}}},
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"description": "account_inactive", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+          "409": {"$ref": "#/components/responses/Conflict"}
+        }
+      }
+    },
+    "/v1/me": {
+      "get": {
+        "tags": ["Auth"], "operationId": "getMe",
+        "summary": "Owner profile, consent states, onboarding and session scope",
+        "responses": {"200": {"description": "Profile", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Me"}}}}, "401": {"$ref": "#/components/responses/Unauthorized"}}
+      }
+    },
+    "/v1/fingerprint-key": {
+      "get": {
+        "tags": ["Auth"], "operationId": "fingerprintKey",
+        "summary": "Server fingerprint key material",
+        "responses": {"200": {"description": "Key", "content": {"application/json": {"schema": {"type": "object"}}}}, "401": {"$ref": "#/components/responses/Unauthorized"}}
+      }
+    },
+    "/v1/banks/catalog": {
+      "get": {
+        "tags": ["Banks"], "operationId": "listBankCatalog",
+        "summary": "Search the curated bank catalog",
+        "parameters": [{"$ref": "#/components/parameters/SearchQ"}, {"$ref": "#/components/parameters/Limit"}, {"$ref": "#/components/parameters/Cursor"}],
+        "responses": {"200": {"description": "Catalog page", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/CatalogPage"}}}}, "400": {"$ref": "#/components/responses/BadRequest"}}
+      }
+    },
+    "/v1/me/banks": {
+      "get": {
+        "tags": ["Banks"], "operationId": "listUserBanks",
+        "summary": "List the owner's selected banks",
+        "parameters": [{"name": "includeArchived", "in": "query", "schema": {"type": "boolean", "default": false}}],
+        "responses": {"200": {"description": "Selected banks", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/BankPage"}}}}, "401": {"$ref": "#/components/responses/Unauthorized"}}
+      },
+      "post": {
+        "tags": ["Banks"], "operationId": "addUserBank",
+        "summary": "Add or reactivate a catalog bank or Bank Lain label",
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "properties": {"catalogId": {"type": "string", "example": "bank_mandiri"}, "customName": {"type": "string", "maxLength": 80}}}}}},
+        "responses": {
+          "201": {"description": "Created", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Bank"}}}},
+          "200": {"description": "Idempotent replay", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Bank"}}}},
+          "400": {"$ref": "#/components/responses/BadRequest"}
+        }
+      }
+    },
+    "/v1/me/banks/{bankId}": {
+      "patch": {
+        "tags": ["Banks"], "operationId": "updateUserBank",
+        "summary": "Rename a Bank Lain selection or archive/reactivate a bank",
+        "parameters": [{"$ref": "#/components/parameters/BankIdPath"}],
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "properties": {"customName": {"type": "string"}, "archived": {"type": "boolean"}}}}}},
+        "responses": {
+          "200": {"description": "Updated", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Bank"}}}},
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "403": {"$ref": "#/components/responses/OnboardingRequired"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/Conflict"}
+        }
+      }
+    },
+    "/v1/me/notification-preferences": {
+      "get": {
+        "tags": ["Notifications"], "operationId": "getNotificationPreferences",
+        "summary": "Read the owner's notification opt-in (default off)",
+        "responses": {"200": {"description": "Preferences", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/NotificationPreferences"}}}}, "403": {"$ref": "#/components/responses/OnboardingRequired"}}
+      },
+      "put": {
+        "tags": ["Notifications"], "operationId": "putNotificationPreferences",
+        "summary": "Enable or disable transaction notifications",
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "required": ["enabled"], "properties": {"enabled": {"type": "boolean"}, "noticeVersion": {"type": "string", "maxLength": 64}}}}}},
+        "responses": {
+          "200": {"description": "Preferences", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/NotificationPreferences"}}}},
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "403": {"$ref": "#/components/responses/OnboardingRequired"}
+        }
+      }
+    },
+    "/v1/me/devices": {
+      "get": {
+        "tags": ["Notifications"], "operationId": "listDevices",
+        "summary": "List registered Android installs (tokens never returned)",
+        "responses": {"200": {"description": "Devices", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/DevicePage"}}}}, "403": {"$ref": "#/components/responses/OnboardingRequired"}}
+      },
+      "post": {
+        "tags": ["Notifications"], "operationId": "registerDevice",
+        "summary": "Register or refresh an Android install and optional push token",
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "required": ["installId", "platform"], "properties": {"installId": {"type": "string", "maxLength": 128, "example": "install-synthetic-1"}, "platform": {"type": "string", "enum": ["ANDROID"]}, "pushToken": {"type": "string", "maxLength": 4096}}}}}},
+        "responses": {
+          "201": {"description": "Registered", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Device"}}}},
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "403": {"$ref": "#/components/responses/OnboardingRequired"}
+        }
+      }
+    },
+    "/v1/me/devices/{deviceId}": {
+      "delete": {
+        "tags": ["Notifications"], "operationId": "revokeDevice",
+        "summary": "Revoke a device registration",
+        "parameters": [{"$ref": "#/components/parameters/DeviceIdPath"}],
+        "responses": {"204": {"description": "Revoked"}, "403": {"$ref": "#/components/responses/OnboardingRequired"}, "404": {"$ref": "#/components/responses/NotFound"}}
+      }
+    },
+    "/v1/onboarding/status": {
+      "get": {
+        "tags": ["Onboarding"], "operationId": "onboardingStatus",
+        "summary": "Registration completion and selected banks",
+        "responses": {"200": {"description": "Status", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/OnboardingStatus"}}}}, "401": {"$ref": "#/components/responses/Unauthorized"}}
+      }
+    },
+    "/v1/onboarding/complete": {
+      "post": {
+        "tags": ["Onboarding"], "operationId": "completeOnboarding",
+        "summary": "Atomically save at least one bank and upgrade the session to full",
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/OnboardingCompleteRequest"}}}},
+        "responses": {
+          "200": {"description": "Completed (retry returns the same completion)", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/OnboardingCompleteResponse"}}}},
+          "400": {"description": "At least one valid bank is required", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/Conflict"}
+        }
+      }
+    },
+    "/v1/consents": {
+      "get": {
+        "tags": ["Consents"], "operationId": "listConsents",
+        "summary": "List recent consent decisions",
+        "responses": {"200": {"description": "Consents", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ConsentList"}}}}, "403": {"$ref": "#/components/responses/OnboardingRequired"}}
+      },
+      "post": {
+        "tags": ["Consents"], "operationId": "appendConsent",
+        "summary": "Record a Gmail or AI consent decision",
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "required": ["purpose", "decision", "noticeVersion"], "properties": {"purpose": {"type": "string", "enum": ["GMAIL_READ", "AI_PROCESSING", "AI_CATEGORIZATION"]}, "decision": {"type": "string", "enum": ["GRANTED", "DECLINED", "WITHDRAWN"]}, "noticeVersion": {"type": "string", "maxLength": 32}}}}}},
+        "responses": {
+          "201": {"description": "Recorded", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Consent"}}}},
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "403": {"$ref": "#/components/responses/OnboardingRequired"}
+        }
+      }
+    },
+    "/v1/categories": {
+      "get": {
+        "tags": ["Categories"], "operationId": "listCategories",
+        "summary": "List or search categories",
+        "parameters": [{"$ref": "#/components/parameters/SearchQ"}, {"name": "kind", "in": "query", "schema": {"type": "string", "enum": ["INCOME", "EXPENSE", "TRANSFER", "UNCATEGORIZED"]}}, {"$ref": "#/components/parameters/Limit"}, {"$ref": "#/components/parameters/Cursor"}],
+        "responses": {"200": {"description": "Categories", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/CategoryPage"}}}}, "400": {"$ref": "#/components/responses/BadRequest"}, "403": {"$ref": "#/components/responses/OnboardingRequired"}}
+      },
+      "post": {
+        "tags": ["Categories"], "operationId": "createCategory",
+        "summary": "Create a category",
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/CategoryWrite"}}}},
+        "responses": {"201": {"description": "Created", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Category"}}}}, "400": {"$ref": "#/components/responses/BadRequest"}, "403": {"$ref": "#/components/responses/OnboardingRequired"}}
+      }
+    },
+    "/v1/categories/{id}": {
+      "get": {
+        "tags": ["Categories"], "operationId": "getCategory",
+        "summary": "Read one category",
+        "parameters": [{"$ref": "#/components/parameters/IdPath"}],
+        "responses": {"200": {"description": "Category", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Category"}}}}, "404": {"$ref": "#/components/responses/NotFound"}}
+      },
+      "patch": {
+        "tags": ["Categories"], "operationId": "updateCategory",
+        "summary": "Update a category with optimistic revision",
+        "parameters": [{"$ref": "#/components/parameters/IdPath"}, {"$ref": "#/components/parameters/IfMatch"}],
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/CategoryWrite"}}}},
+        "responses": {"200": {"description": "Updated", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Category"}}}}, "409": {"$ref": "#/components/responses/Conflict"}}
+      },
+      "delete": {
+        "tags": ["Categories"], "operationId": "deleteCategory",
+        "summary": "Delete a category, optionally reassigning transactions",
+        "parameters": [{"$ref": "#/components/parameters/IdPath"}, {"name": "reassignTo", "in": "query", "schema": {"type": "string"}}],
+        "responses": {"204": {"description": "Deleted"}, "409": {"$ref": "#/components/responses/Conflict"}}
+      }
+    },
+    "/v1/transactions": {
+      "get": {
+        "tags": ["Transactions"], "operationId": "listTransactions",
+        "summary": "List transactions for a month with bank/category/direction/source/search filters",
+        "parameters": [{"$ref": "#/components/parameters/Month"}, {"$ref": "#/components/parameters/BankId"}, {"name": "categoryId", "in": "query", "schema": {"type": "string"}}, {"name": "direction", "in": "query", "schema": {"type": "string", "enum": ["CREDIT", "DEBIT"]}}, {"name": "source", "in": "query", "schema": {"type": "string", "enum": ["MANUAL", "EMAIL"]}}, {"$ref": "#/components/parameters/SearchQ"}, {"$ref": "#/components/parameters/Limit"}, {"$ref": "#/components/parameters/Cursor"}],
+        "responses": {
+          "200": {"description": "Page", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/TransactionPage"}, "example": {"items": [{"id": "tx_synthetic", "bankId": "ub_synthetic", "methodCode": "QRIS", "direction": "DEBIT", "amountMinor": 55000, "currency": "IDR", "eventAt": "2026-11-10T04:00:00Z", "monthId": "2026-11"}], "nextCursor": null, "search": {"scanned": 1, "truncated": false}}}}}, 
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "403": {"$ref": "#/components/responses/OnboardingRequired"}
+        }
+      },
+      "post": {
+        "tags": ["Transactions"], "operationId": "createTransaction",
+        "summary": "Create a manual transaction; MANUAL requires an active owned bank",
+        "parameters": [{"$ref": "#/components/parameters/IdempotencyKey"}],
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/TransactionCreate"}, "example": {"direction": "DEBIT", "amountMinor": 55000, "currency": "IDR", "eventAt": "2026-11-10T04:00:00Z", "bankId": "ub_synthetic", "methodCode": "QRIS", "description": "Synthetic QRIS"}}}},
+        "responses": {
+          "201": {"description": "Created", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Transaction"}}}},
+          "200": {"description": "Exact idempotent replay", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Transaction"}}}},
+          "400": {"description": "Validation, bank_required, invalid_bank_selection, or invalid_method_code", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+          "403": {"$ref": "#/components/responses/OnboardingRequired"},
+          "409": {"$ref": "#/components/responses/Conflict"}
+        }
+      }
+    },
+    "/v1/transactions/{id}": {
+      "get": {
+        "tags": ["Transactions"], "operationId": "getTransaction",
+        "summary": "Read one transaction",
+        "parameters": [{"$ref": "#/components/parameters/IdPath"}],
+        "responses": {"200": {"description": "Transaction", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Transaction"}}}}, "404": {"$ref": "#/components/responses/NotFound"}}
+      },
+      "patch": {
+        "tags": ["Transactions"], "operationId": "updateTransaction",
+        "summary": "Update category, bank, method, notes, or repair a merchant label",
+        "parameters": [{"$ref": "#/components/parameters/IdPath"}, {"$ref": "#/components/parameters/IfMatch"}],
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/TransactionPatch"}}}},
+        "responses": {"200": {"description": "Updated", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Transaction"}}}}, "400": {"$ref": "#/components/responses/BadRequest"}, "409": {"$ref": "#/components/responses/Conflict"}}
+      },
+      "delete": {
+        "tags": ["Transactions"], "operationId": "deleteTransaction",
+        "summary": "Soft-delete a transaction",
+        "parameters": [{"$ref": "#/components/parameters/IdPath"}, {"$ref": "#/components/parameters/RevisionQuery"}],
+        "responses": {"204": {"description": "Deleted"}, "409": {"$ref": "#/components/responses/Conflict"}}
+      }
+    },
+    "/v1/summaries/{monthID}": {
+      "get": {
+        "tags": ["Summaries"], "operationId": "getSummary",
+        "summary": "Server-computed monthly summary, optional per-bank, with previous-month comparison",
+        "parameters": [{"$ref": "#/components/parameters/MonthPath"}, {"$ref": "#/components/parameters/BankId"}],
+        "responses": {
+          "200": {"description": "Summary", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Summary"}, "example": {"monthId": "2026-11", "bankId": "ub_synthetic", "inputRevision": 3, "coverage": "PARTIAL", "grossOutflowMinor": 100000, "transactionCount": 1, "previousMonth": {"monthId": "2026-10", "classifiedExpenseMinor": 25000, "transactionCount": 1}, "freshness": "CURRENT"}}}},
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "403": {"$ref": "#/components/responses/OnboardingRequired"}
+        }
+      },
+      "put": {
+        "tags": ["Summaries"], "operationId": "putSummary",
+        "summary": "Store a client summary payload for one bank scope",
+        "parameters": [{"$ref": "#/components/parameters/MonthPath"}, {"$ref": "#/components/parameters/BankId"}],
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "required": ["inputRevision", "payload"], "properties": {"inputRevision": {"type": "integer", "minimum": 0}, "payload": {"type": "object"}}}}}},
+        "responses": {"200": {"description": "Stored", "content": {"application/json": {"schema": {"type": "object", "properties": {"monthId": {"type": "string"}, "bankId": {"type": "string", "nullable": true}, "inputRevision": {"type": "integer"}, "coverage": {"type": "string"}, "updatedAt": {"type": "string", "format": "date-time"}}}}}}, "400": {"$ref": "#/components/responses/BadRequest"}, "409": {"$ref": "#/components/responses/Conflict"}}
+      }
+    },
+    "/v1/import-jobs": {
+      "post": {
+        "tags": ["Import jobs"], "operationId": "createImportJob",
+        "summary": "Create a legacy import job",
+        "responses": {"201": {"description": "Job", "content": {"application/json": {"schema": {"type": "object"}}}}, "400": {"$ref": "#/components/responses/BadRequest"}}
+      }
+    },
+    "/v1/import-jobs/{id}": {
+      "get": {"tags": ["Import jobs"], "operationId": "getImportJob", "summary": "Read an import job", "parameters": [{"$ref": "#/components/parameters/IdPath"}], "responses": {"200": {"description": "Job", "content": {"application/json": {"schema": {"type": "object"}}}}, "404": {"$ref": "#/components/responses/NotFound"}}},
+      "patch": {"tags": ["Import jobs"], "operationId": "finalizeImportJob", "summary": "Finalize an import job", "parameters": [{"$ref": "#/components/parameters/IdPath"}], "responses": {"200": {"description": "Job", "content": {"application/json": {"schema": {"type": "object"}}}}, "409": {"$ref": "#/components/responses/Conflict"}}}
+    },
+    "/v1/import-jobs/{id}/batches": {
+      "post": {"tags": ["Import jobs"], "operationId": "importBatch", "summary": "Submit one import batch", "parameters": [{"$ref": "#/components/parameters/IdPath"}], "responses": {"200": {"description": "Batch result", "content": {"application/json": {"schema": {"type": "object"}}}}, "400": {"$ref": "#/components/responses/BadRequest"}}}
+    },
+    "/v1/category-jobs": {
+      "post": {"tags": ["Category jobs"], "operationId": "createCategoryJobs", "summary": "Classify selected transactions", "responses": {"200": {"description": "Job", "content": {"application/json": {"schema": {"type": "object"}}}}, "400": {"$ref": "#/components/responses/BadRequest"}}}
+    },
+    "/v1/category-jobs/{id}": {
+      "get": {"tags": ["Category jobs"], "operationId": "getCategoryJob", "summary": "Read a category job", "parameters": [{"$ref": "#/components/parameters/IdPath"}], "responses": {"200": {"description": "Job", "content": {"application/json": {"schema": {"type": "object"}}}}, "404": {"$ref": "#/components/responses/NotFound"}}}
+    },
+    "/v1/category-jobs/enqueue": {
+      "post": {"tags": ["Category jobs"], "operationId": "enqueueCategoryJobs", "summary": "Queue uncategorized transactions without calling a provider", "responses": {"200": {"description": "Queue state", "content": {"application/json": {"schema": {"type": "object"}}}}, "400": {"$ref": "#/components/responses/BadRequest"}}}
+    },
+    "/v1/category-jobs/drain": {
+      "post": {"tags": ["Category jobs"], "operationId": "drainCategoryQueue", "summary": "Process the owner's queue within the 2-hour target", "responses": {"200": {"description": "Drain result", "content": {"application/json": {"schema": {"type": "object"}}}}, "429": {"$ref": "#/components/responses/TooManyRequests"}}}
+    },
+    "/v1/analyses": {
+      "post": {
+        "tags": ["Analyses"], "operationId": "createAnalysis",
+        "summary": "Create or reuse a bank-scoped canonical AI analysis",
+        "parameters": [{"$ref": "#/components/parameters/IdempotencyKey"}],
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AnalysisRequest"}}}},
+        "responses": {
+          "200": {"description": "Analysis (cache hit or newly stored)", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Analysis"}}}},
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "403": {"$ref": "#/components/responses/OnboardingRequired"},
+          "409": {"$ref": "#/components/responses/Conflict"},
+          "429": {"$ref": "#/components/responses/TooManyRequests"}
+        }
+      }
+    },
+    "/v1/analyses/{monthID}": {
+      "get": {
+        "tags": ["Analyses"], "operationId": "getAnalysis",
+        "summary": "Read the latest analysis for a month and optional bank",
+        "parameters": [{"$ref": "#/components/parameters/MonthPath"}, {"$ref": "#/components/parameters/BankId"}],
+        "responses": {"200": {"description": "Analysis", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Analysis"}}}}, "404": {"$ref": "#/components/responses/NotFound"}}
+      }
+    },
+    "/v1/deletion-requests": {
+      "post": {
+        "tags": ["Deletion"], "operationId": "createDeletion",
+        "summary": "Request workspace deletion with Google or legacy password reauthentication",
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "required": ["confirmation"], "properties": {"confirmation": {"type": "string", "enum": ["DELETE_WORKSPACE"]}, "password": {"type": "string", "format": "password"}, "googleIdToken": {"type": "string"}, "googleNonce": {"type": "string"}}}}}},
+        "responses": {
+          "202": {"description": "Deletion accepted", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/DeletionRequest"}}}},
+          "400": {"description": "confirmation_required or reauth_required", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+          "403": {"description": "reauth_failed", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+          "409": {"$ref": "#/components/responses/Conflict"}
+        }
+      }
+    },
+    "/v1/deletion-requests/{id}": {
+      "get": {"tags": ["Deletion"], "operationId": "getDeletion", "summary": "Read a deletion request", "parameters": [{"$ref": "#/components/parameters/IdPath"}], "responses": {"200": {"description": "Deletion", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/DeletionRequest"}}}}, "404": {"$ref": "#/components/responses/NotFound"}}}
+    },
+    "/v1/deletion-receipts/{token}": {
+      "get": {"tags": ["Deletion"], "operationId": "getDeletionReceipt", "summary": "Read a deletion receipt by token (public)", "security": [], "parameters": [{"name": "token", "in": "path", "required": true, "schema": {"type": "string"}}], "responses": {"200": {"description": "Receipt", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/DeletionRequest"}}}}, "404": {"$ref": "#/components/responses/NotFound"}}}
+    },
+    "/v1/gmail/connect/start": {
+      "post": {"tags": ["Gmail"], "operationId": "gmailConnectStart", "summary": "Start Gmail OAuth", "responses": {"200": {"description": "Authorization URL", "content": {"application/json": {"schema": {"type": "object"}}}}, "409": {"$ref": "#/components/responses/Conflict"}, "503": {"$ref": "#/components/responses/ServiceUnavailable"}}}
+    },
+    "/v1/gmail/connect/callback": {
+      "get": {"tags": ["Gmail"], "operationId": "gmailConnectCallback", "summary": "Gmail OAuth callback", "security": [], "parameters": [{"name": "code", "in": "query", "schema": {"type": "string"}}, {"name": "state", "in": "query", "schema": {"type": "string"}}], "responses": {"302": {"description": "Redirect to the app deep link"}, "400": {"$ref": "#/components/responses/BadRequest"}}}
+    },
+    "/v1/gmail/connect/dev/authorize": {
+      "get": {"tags": ["Gmail"], "operationId": "gmailDevAuthorize", "summary": "Development fake-consent page (404 outside fake mode)", "security": [], "responses": {"200": {"description": "HTML"}, "404": {"$ref": "#/components/responses/NotFound"}}}
+    },
+    "/v1/gmail/connect/dev/approve": {
+      "get": {"tags": ["Gmail"], "operationId": "gmailDevApprove", "summary": "Development fake-consent approval (404 outside fake mode)", "security": [], "responses": {"302": {"description": "Redirect"}, "404": {"$ref": "#/components/responses/NotFound"}}}
+    },
+    "/v1/gmail/dev/stats": {
+      "get": {"tags": ["Gmail"], "operationId": "gmailDevStats", "summary": "Development fake-provider stats", "responses": {"200": {"description": "Stats", "content": {"application/json": {"schema": {"type": "object"}}}}, "404": {"$ref": "#/components/responses/NotFound"}}}
+    },
+    "/v1/gmail/status": {
+      "get": {"tags": ["Gmail"], "operationId": "gmailStatus", "summary": "Gmail connection status", "responses": {"200": {"description": "Status", "content": {"application/json": {"schema": {"type": "object"}}}}, "503": {"$ref": "#/components/responses/ServiceUnavailable"}}}
+    },
+    "/v1/gmail/sync": {
+      "post": {"tags": ["Gmail"], "operationId": "gmailSync", "summary": "Queue a durable delta sync", "responses": {"202": {"description": "Queued", "content": {"application/json": {"schema": {"type": "object"}}}}, "409": {"$ref": "#/components/responses/Conflict"}, "429": {"$ref": "#/components/responses/TooManyRequests"}, "503": {"$ref": "#/components/responses/ServiceUnavailable"}}}
+    },
+    "/v1/gmail/disconnect": {
+      "post": {"tags": ["Gmail"], "operationId": "gmailDisconnect", "summary": "Disconnect Gmail and stop new imports", "responses": {"204": {"description": "Disconnected"}, "409": {"$ref": "#/components/responses/Conflict"}}}
+    },
+    "/v1/internal/gmail/push": {
+      "post": {"tags": ["Gmail"], "operationId": "gmailPush", "summary": "Pub/Sub push ingress (404 when push mode is off)", "security": [], "responses": {"204": {"description": "Acknowledged"}, "404": {"$ref": "#/components/responses/NotFound"}}}
+    },
+    "/v1/internal/sweep": {
+      "post": {"tags": ["Retention"], "operationId": "internalSweep", "summary": "Internal category-job recovery and deletion sweep", "security": [], "parameters": [{"$ref": "#/components/parameters/InternalToken"}], "responses": {"200": {"description": "Sweep completed", "content": {"application/json": {"schema": {"type": "object", "properties": {"completed": {"type": "integer"}}}}}}, "401": {"$ref": "#/components/responses/Unauthorized"}, "404": {"$ref": "#/components/responses/NotFound"}, "409": {"$ref": "#/components/responses/Conflict"}}}
+    },
+    "/v1/retention": {
+      "get": {"tags": ["Retention"], "operationId": "retentionInfo", "summary": "Rolling retention window", "responses": {"200": {"description": "Window", "content": {"application/json": {"schema": {"type": "object"}}}}, "401": {"$ref": "#/components/responses/Unauthorized"}}}
+    },
+    "/v1/internal/retention-sweep": {
+      "post": {"tags": ["Retention"], "operationId": "internalRetentionSweep", "summary": "Internal retention sweep (report-only by default)", "security": [], "parameters": [{"$ref": "#/components/parameters/InternalToken"}, {"name": "mode", "in": "query", "schema": {"type": "string", "enum": ["report", "delete"], "default": "report"}}, {"name": "confirm", "in": "query", "schema": {"type": "string"}}], "responses": {"200": {"description": "Report"}, "400": {"$ref": "#/components/responses/BadRequest"}, "401": {"$ref": "#/components/responses/Unauthorized"}, "403": {"$ref": "#/components/responses/Forbidden"}, "404": {"$ref": "#/components/responses/NotFound"}}}
+    }
+  },
+  "components": {
+    "securitySchemes": {"bearerAuth": {"type": "http", "scheme": "bearer", "bearerFormat": "JWT"}},
+    "parameters": {
+      "IdPath": {"name": "id", "in": "path", "required": true, "schema": {"type": "string"}, "example": "tx_synthetic"},
+      "BankIdPath": {"name": "bankId", "in": "path", "required": true, "schema": {"type": "string"}, "example": "ub_synthetic"},
+      "DeviceIdPath": {"name": "deviceId", "in": "path", "required": true, "schema": {"type": "string"}, "example": "dev_synthetic"},
+      "Month": {"name": "month", "in": "query", "required": true, "schema": {"type": "string", "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])$"}, "example": "2026-11"},
+      "MonthPath": {"name": "monthID", "in": "path", "required": true, "schema": {"type": "string", "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])$"}, "example": "2026-11"},
+      "BankId": {"name": "bankId", "in": "query", "schema": {"type": "string"}, "description": "Owner-scoped user bank id; omit for the legacy all-bank view.", "example": "ub_synthetic"},
+      "SearchQ": {"name": "q", "in": "query", "schema": {"type": "string", "maxLength": 120}},
+      "Limit": {"name": "limit", "in": "query", "schema": {"type": "integer", "minimum": 1, "maximum": 100, "default": 50}},
+      "Cursor": {"name": "cursor", "in": "query", "schema": {"type": "string"}},
+      "IdempotencyKey": {"name": "Idempotency-Key", "in": "header", "required": true, "schema": {"type": "string", "minLength": 1, "maxLength": 200}},
+      "IfMatch": {"name": "If-Match", "in": "header", "schema": {"type": "string"}, "description": "Optimistic revision (quoted integer or bare integer)."},
+      "RevisionQuery": {"name": "revision", "in": "query", "schema": {"type": "integer"}, "description": "Optional compare-and-swap revision on delete."},
+      "InternalToken": {"name": "X-Internal-Token", "in": "header", "required": true, "schema": {"type": "string"}, "description": "INTERNAL_SWEEP_TOKEN. A route with no configured token answers 404."}
+    },
+    "responses": {
+      "BadRequest": {"description": "Invalid request", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+      "Unauthorized": {"description": "Missing, invalid, or stale session", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+      "OnboardingRequired": {"description": "The session is still in onboarding scope", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+      "Forbidden": {"description": "Forbidden", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+      "NotFound": {"description": "Not found (also used for another owner's object)", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+      "Conflict": {"description": "Conflict, revision, idempotency, or deletion-in-progress", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+      "TooManyRequests": {"description": "Rate or cost limit reached", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+      "ServiceUnavailable": {"description": "Feature disabled or provider unavailable", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}
+    },
+    "schemas": {
+      "Error": {"type": "object", "required": ["code", "message", "retryable"], "properties": {"code": {"type": "string", "example": "invalid_bank_selection"}, "message": {"type": "string", "example": "Bank selection is invalid"}, "retryable": {"type": "boolean", "example": false}, "correlationId": {"type": "string", "example": "req_synthetic"}}},
+      "AuthSession": {"type": "object", "properties": {"accessToken": {"type": "string"}, "accessExpiresAt": {"type": "string", "format": "date-time"}, "refreshToken": {"type": "string"}, "refreshExpiresAt": {"type": "string", "format": "date-time"}, "sessionScope": {"type": "string", "enum": ["onboarding", "full"]}, "registrationCompletedAt": {"type": "string", "format": "date-time", "nullable": true}, "googleLinked": {"type": "boolean"}}},
+      "Me": {"type": "object", "properties": {"displayName": {"type": "string", "nullable": true}, "role": {"type": "string", "example": "USER"}, "consents": {"type": "array", "items": {"$ref": "#/components/schemas/Consent"}}, "status": {"type": "object"}, "googleLinked": {"type": "boolean"}, "registrationRequired": {"type": "boolean"}, "registrationCompletedAt": {"type": "string", "format": "date-time", "nullable": true}, "sessionScope": {"type": "string"}, "bankCount": {"type": "integer", "example": 1}}},
+      "BankImportSupport": {"type": "object", "properties": {"manual": {"type": "boolean", "example": true}, "qris": {"type": "boolean"}, "transfer": {"type": "boolean"}, "biFast": {"type": "boolean"}}},
+      "Bank": {"type": "object", "properties": {"bankId": {"type": "string", "example": "ub_synthetic"}, "catalogId": {"type": "string", "nullable": true}, "stableCode": {"type": "string", "nullable": true}, "displayName": {"type": "string", "example": "Bank Mandiri"}, "customName": {"type": "string", "nullable": true}, "labelSnapshot": {"type": "string", "example": "Bank Mandiri"}, "selectedAt": {"type": "string", "format": "date-time"}, "archivedAt": {"type": "string", "format": "date-time", "nullable": true}, "isActive": {"type": "boolean"}, "importSupport": {"$ref": "#/components/schemas/BankImportSupport"}}},
+      "BankPage": {"type": "object", "properties": {"items": {"type": "array", "items": {"$ref": "#/components/schemas/Bank"}}}},
+      "CatalogEntry": {"type": "object", "properties": {"id": {"type": "string", "example": "bank_mandiri"}, "stableCode": {"type": "string", "example": "MANDIRI"}, "displayName": {"type": "string"}, "aliases": {"type": "array", "items": {"type": "string"}}, "catalogRevision": {"type": "integer"}, "active": {"type": "boolean"}, "importSupport": {"$ref": "#/components/schemas/BankImportSupport"}}},
+      "CatalogPage": {"type": "object", "properties": {"items": {"type": "array", "items": {"$ref": "#/components/schemas/CatalogEntry"}}, "nextCursor": {"type": "string", "nullable": true}}},
+      "OnboardingStatus": {"type": "object", "properties": {"registrationRequired": {"type": "boolean"}, "registrationCompletedAt": {"type": "string", "format": "date-time", "nullable": true}, "banks": {"type": "array", "items": {"$ref": "#/components/schemas/Bank"}}}},
+      "OnboardingCompleteRequest": {"type": "object", "required": ["banks"], "properties": {"banks": {"type": "array", "minItems": 1, "maxItems": 20, "items": {"type": "object", "properties": {"catalogId": {"type": "string"}, "customName": {"type": "string", "maxLength": 80}}}}, "gmailChoice": {"type": "string", "enum": ["CONNECT", "SKIP"]}}, "example": {"banks": [{"catalogId": "bank_mandiri"}], "gmailChoice": "SKIP"}},
+      "OnboardingCompleteResponse": {"type": "object", "properties": {"registrationCompleted": {"type": "boolean"}, "registrationCompletedAt": {"type": "string", "format": "date-time"}, "sessionScope": {"type": "string", "example": "full"}, "accessToken": {"type": "string"}, "accessExpiresAt": {"type": "string", "format": "date-time"}, "banks": {"type": "array", "items": {"$ref": "#/components/schemas/Bank"}}}},
+      "Consent": {"type": "object", "properties": {"id": {"type": "string"}, "purpose": {"type": "string"}, "decision": {"type": "string"}, "noticeVersion": {"type": "string"}, "decidedAt": {"type": "string", "format": "date-time"}}},
+      "ConsentList": {"type": "object", "properties": {"consents": {"type": "array", "items": {"$ref": "#/components/schemas/Consent"}}}},
+      "Category": {"type": "object", "properties": {"id": {"type": "string"}, "code": {"type": "string"}, "label": {"type": "string"}, "kind": {"type": "string", "enum": ["INCOME", "EXPENSE", "TRANSFER", "UNCATEGORIZED"]}, "color": {"type": "string"}, "isBuiltin": {"type": "boolean"}, "attributes": {"type": "object"}, "revision": {"type": "integer"}}},
+      "CategoryWrite": {"type": "object", "properties": {"code": {"type": "string"}, "label": {"type": "string"}, "kind": {"type": "string"}, "color": {"type": "string"}, "attributes": {"type": "object"}, "revision": {"type": "integer"}}},
+      "CategoryPage": {"type": "object", "properties": {"categories": {"type": "array", "items": {"$ref": "#/components/schemas/Category"}}, "nextCursor": {"type": "string"}, "search": {"type": "object", "properties": {"scanned": {"type": "integer"}, "truncated": {"type": "boolean"}}}}},
+      "Transaction": {"type": "object", "properties": {"id": {"type": "string", "example": "tx_synthetic"}, "categoryId": {"type": "string", "nullable": true}, "categoryCode": {"type": "string"}, "categoryKind": {"type": "string"}, "direction": {"type": "string", "enum": ["CREDIT", "DEBIT"]}, "source": {"type": "string", "enum": ["MANUAL", "EMAIL"]}, "bankId": {"type": "string", "nullable": true, "example": "ub_synthetic"}, "methodCode": {"type": "string", "nullable": true, "enum": ["QRIS", "TRANSFER", "BI_FAST"]}, "amountMinor": {"type": "integer", "format": "int64", "example": 55000}, "currency": {"type": "string", "example": "IDR"}, "eventAt": {"type": "string", "format": "date-time"}, "monthId": {"type": "string", "example": "2026-11"}, "fingerprint": {"type": "string"}, "description": {"type": "string"}, "merchantLabel": {"type": "string"}, "note": {"type": "string"}, "attributes": {"type": "object"}, "isInternalTransfer": {"type": "boolean"}, "linkedRefundOf": {"type": "string", "nullable": true}, "revision": {"type": "integer"}, "createdAt": {"type": "string", "format": "date-time"}, "updatedAt": {"type": "string", "format": "date-time"}}},
+      "TransactionCreate": {"type": "object", "required": ["direction", "amountMinor", "eventAt"], "properties": {"categoryId": {"type": "string"}, "direction": {"type": "string", "enum": ["CREDIT", "DEBIT"]}, "source": {"type": "string", "enum": ["MANUAL", "EMAIL"], "default": "MANUAL"}, "bankId": {"type": "string", "description": "Required for MANUAL; must be an active owner bank."}, "methodCode": {"type": "string", "enum": ["QRIS", "TRANSFER", "BI_FAST"]}, "amountMinor": {"type": "integer", "minimum": 1}, "currency": {"type": "string", "default": "IDR"}, "eventAt": {"type": "string", "format": "date-time"}, "fingerprint": {"type": "string", "maxLength": 32}, "parserVersion": {"type": "string"}, "parserConfidence": {"type": "number"}, "categoryOrigin": {"type": "string"}, "description": {"type": "string"}, "merchantLabel": {"type": "string"}, "note": {"type": "string"}, "attributes": {"type": "object"}, "isInternalTransfer": {"type": "boolean"}, "linkedRefundOf": {"type": "string"}}},
+      "TransactionPatch": {"type": "object", "properties": {"categoryId": {"type": "string"}, "bankId": {"type": "string"}, "methodCode": {"type": "string", "enum": ["QRIS", "TRANSFER", "BI_FAST"]}, "description": {"type": "string"}, "merchantLabel": {"type": "string"}, "expectedFingerprint": {"type": "string"}, "sourceRef": {"type": "string"}, "note": {"type": "string"}, "attributes": {"type": "object"}, "isInternalTransfer": {"type": "boolean"}, "linkedRefundOf": {"type": "string"}, "revision": {"type": "integer"}}},
+      "TransactionPage": {"type": "object", "properties": {"items": {"type": "array", "items": {"$ref": "#/components/schemas/Transaction"}}, "nextCursor": {"type": "string", "nullable": true}, "search": {"type": "object", "properties": {"scanned": {"type": "integer"}, "truncated": {"type": "boolean"}}}}},
+      "PreviousMonth": {"type": "object", "properties": {"monthId": {"type": "string"}, "netMinor": {"type": "integer", "format": "int64"}, "classifiedIncomeMinor": {"type": "integer", "format": "int64"}, "classifiedExpenseMinor": {"type": "integer", "format": "int64"}, "transactionCount": {"type": "integer"}}},
+      "Summary": {"type": "object", "properties": {"monthId": {"type": "string"}, "bankId": {"type": "string", "nullable": true}, "inputRevision": {"type": "integer"}, "currentRevision": {"type": "integer"}, "coverage": {"type": "string", "enum": ["COMPLETE", "PARTIAL", "EMPTY", "FAILED"]}, "freshness": {"type": "string", "enum": ["CURRENT", "STALE", "HISTORICAL"]}, "grossInflowMinor": {"type": "integer", "format": "int64"}, "grossOutflowMinor": {"type": "integer", "format": "int64"}, "netMinor": {"type": "integer", "format": "int64"}, "classifiedIncomeMinor": {"type": "integer", "format": "int64"}, "classifiedExpenseMinor": {"type": "integer", "format": "int64"}, "transactionCount": {"type": "integer"}, "manualEntryCount": {"type": "integer"}, "uncategorizedCount": {"type": "integer"}, "categorizedCount": {"type": "integer"}, "refundMinor": {"type": "integer", "format": "int64"}, "refundCount": {"type": "integer"}, "transferInMinor": {"type": "integer", "format": "int64"}, "transferOutMinor": {"type": "integer", "format": "int64"}, "transferCount": {"type": "integer"}, "categoryTotals": {"type": "array", "items": {"type": "object"}}, "previousMonth": {"$ref": "#/components/schemas/PreviousMonth"}, "payload": {"type": "object", "nullable": true}, "storedInputRevision": {"type": "integer"}, "storedCoverage": {"type": "string"}, "generatedAt": {"type": "string", "format": "date-time"}, "emailDerived": {"type": "boolean"}}},
+      "AnalysisRequest": {"type": "object", "required": ["monthId", "inputRevision", "payload"], "properties": {"monthId": {"type": "string", "example": "2026-11"}, "bankId": {"type": "string", "description": "Optional bank scope; omit for the legacy all-bank analysis."}, "inputRevision": {"type": "integer"}, "payload": {"type": "object", "description": "Legacy aggregate envelope; validated but not trusted as the data source."}}},
+      "Analysis": {"type": "object", "properties": {"monthId": {"type": "string"}, "bankId": {"type": "string", "nullable": true}, "inputRevision": {"type": "integer"}, "currentRevision": {"type": "integer"}, "createdAt": {"type": "string", "format": "date-time"}, "freshness": {"type": "string", "enum": ["CURRENT", "STALE", "HISTORICAL"]}, "status": {"type": "string"}, "promptVersion": {"type": "string"}, "observations": {"type": "array", "items": {"type": "object"}}, "suggestions": {"type": "array", "items": {"type": "object"}}, "limitations": {"type": "array", "items": {"type": "string"}}, "promptTokens": {"type": "integer", "nullable": true}, "completionTokens": {"type": "integer", "nullable": true}}},
+      "NotificationPreferences": {"type": "object", "properties": {"enabled": {"type": "boolean", "example": false}, "noticeVersion": {"type": "string", "example": ""}, "updatedAt": {"type": "string", "format": "date-time", "nullable": true}}},
+      "Device": {"type": "object", "properties": {"deviceId": {"type": "string", "example": "dev_synthetic"}, "installId": {"type": "string"}, "platform": {"type": "string", "enum": ["ANDROID"]}, "hasPushToken": {"type": "boolean"}, "activeAt": {"type": "string", "format": "date-time"}, "revokedAt": {"type": "string", "format": "date-time", "nullable": true}}},
+      "DevicePage": {"type": "object", "properties": {"items": {"type": "array", "items": {"$ref": "#/components/schemas/Device"}}}},
+      "DeletionRequest": {"type": "object", "properties": {"id": {"type": "string"}, "state": {"type": "string", "enum": ["PENDING", "COMPLETED"]}, "slaDays": {"type": "integer", "example": 7}, "receiptToken": {"type": "string"}, "notice": {"type": "string"}, "requestedAt": {"type": "string", "format": "date-time"}, "completedAt": {"type": "string", "format": "date-time", "nullable": true}, "aggregatesDeleted": {"type": "boolean"}}}
+    }
+  }
+}

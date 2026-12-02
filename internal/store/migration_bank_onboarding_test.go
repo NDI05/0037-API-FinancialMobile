@@ -85,6 +85,8 @@ func TestFreshDatabaseReachesOnboardingSchema(t *testing.T) {
 		}
 	}
 	assertNoForeignKeyViolations(t, db)
+	t.Logf("fresh: migrations=%d catalogActive=%d importSourcesActive=%d foreignKeys=clean",
+		count, catalogs, sources)
 }
 
 // The bank dimension replaced UNIQUE(owner_id, month_id) with an expression unique index. The
@@ -295,6 +297,9 @@ func TestUpgradeFrom022PreservesLegacyDataAndLeavesBanksNull(t *testing.T) {
 		t.Fatalf("post-upgrade manual trigger err = %v", err)
 	}
 	assertNoForeignKeyViolations(t, db)
+	t.Logf("upgrade: migrations=%d transactions=%d amountMinor=%d banked=%d methoded=%d "+
+		"summaries=%d userBanks=%d legacyAccountsWithoutBanks=%d foreignKeys=clean",
+		count, txCount, total, banked, methoded, summaryCount, bankRows, legacy)
 
 	// A second open must be a no-op.
 	if err := db.Close(); err != nil {

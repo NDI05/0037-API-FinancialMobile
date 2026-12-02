@@ -110,6 +110,16 @@ func (h *googleHarness) link(t *testing.T, accessToken, idToken, nonce string) (
 	})
 }
 
+// clearGoogleLoginFailures isolates token-validation tests from the FR-53 throttle. The test
+// transport always presents the loopback client class.
+func (h *googleHarness) clearGoogleLoginFailures(t *testing.T) {
+	t.Helper()
+	if err := h.store.ClearLoginFailures(context.Background(),
+		store.AttemptKeyForClass("google-login", "127.0.0.1")); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func (h *googleHarness) userCount(t *testing.T) int {
 	t.Helper()
 	var count int
@@ -177,6 +187,7 @@ func TestGoogleSSOLoginRejectsBadTokensAndNonces(t *testing.T) {
 	}
 	for _, test := range cases {
 		t.Run(test.name, func(t *testing.T) {
+			h.clearGoogleLoginFailures(t)
 			nonce := h.nonce(t)
 			if test.useBad {
 				nonce = "not-a-server-nonce"
@@ -190,6 +201,7 @@ func TestGoogleSSOLoginRejectsBadTokensAndNonces(t *testing.T) {
 
 	// A nonce is single-use even when the first attempt fails: the second request with the same
 	// nonce gets 401, never a session.
+	h.clearGoogleLoginFailures(t)
 	nonce = h.nonce(t)
 	bad := h.tokenFor(t, "unlinked-sub", nonce, func(claims map[string]any) {
 		claims["aud"] = "wrong"

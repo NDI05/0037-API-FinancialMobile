@@ -80,6 +80,11 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", s.health)
 	mux.HandleFunc("GET /readyz", s.ready)
+	// The contract is generated from this route table and served next to a Swagger UI. Both are
+	// public because they contain synthetic documentation only; every data route still enforces
+	// authentication and onboarding scope.
+	mux.HandleFunc("GET /openapi.json", s.openAPIDocument)
+	mux.HandleFunc("GET /docs", s.swaggerUI)
 	mux.HandleFunc("POST /v1/accounts", s.register)
 	mux.HandleFunc("POST /v1/sessions", s.login)
 	mux.HandleFunc("GET /v1/auth/google/nonce", s.googleNonce)
@@ -182,7 +187,7 @@ const correlationKey contextKey = "pam.correlation"
 // logged; unknown paths are not echoed because they may contain a bearer secret.
 func sanitizedRoute(path string) string {
 	switch {
-	case path == "/healthz" || path == "/readyz":
+	case path == "/healthz" || path == "/readyz" || path == "/openapi.json" || path == "/docs":
 		return path
 	case path == "/v1/deletion-receipts" || strings.HasPrefix(path, "/v1/deletion-receipts/"):
 		return "/v1/deletion-receipts/{token}"
