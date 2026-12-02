@@ -1,0 +1,13 @@
+From: Fixture <fixture@jago.com.example>
+To: fixture@example.invalid
+Subject: You have made a payment to Merchant =?utf-8?q?Example=F0=9F=92=B8?=
+Content-Type: text/html; charset="utf-8"
+Content-Transfer-Encoding: quoted-printable
+MIME-Version: 1.0
+
+<html><body><h1>Transaction Summary</h1><table><tr><td>From</td><td>Kantong C=
+ontoh</td></tr><tr><td>To</td><td>Merchant Example</td></tr><tr><td>Amount</t=
+d><td>Rp45.000</td></tr><tr><td>Transaction Date</td><td>12 November 2026, 04=
+:35 PM</td></tr><tr><td>Transaction Status</td><td>Successful</td></tr><tr><t=
+d>Merchant Location</td><td>Lokasi Contoh</td></tr><tr><td>Tip Amount</td><td=
+>Rp0</td></tr></table></body></html>

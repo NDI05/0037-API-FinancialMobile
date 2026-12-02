@@ -1,0 +1,14 @@
+From: Fixture <fixture@bankmandiri.co.id.example>
+To: fixture@example.invalid
+Subject: Transfer dengan BI Fast Berhasil
+Content-Type: text/html; charset="utf-8"
+Content-Transfer-Encoding: quoted-printable
+MIME-Version: 1.0
+
+<html><body><h1>Transfer dengan BI Fast</h1><table><tr><td>Status</td><td>Ber=
+hasil</td></tr><tr><td>Penerima</td><td>Penerima Contoh</td></tr><tr><td>Bank=
+ tujuan</td><td>Bank Jago</td></tr><tr><td>Tanggal</td><td>12 Nov 2026 14:20 =
+WIB</td></tr><tr><td>Nominal Transfer</td><td>Rp100.000</td></tr><tr><td>Biay=
+a Transfer</td><td>Rp2.500</td></tr><tr><td>Total Transaksi</td><td>Rp102.500=
+</td></tr><tr><td>No. Referensi BI Fast</td><td>900000000001</td></tr></table=
+></body></html>

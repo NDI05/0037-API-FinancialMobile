@@ -1,0 +1,14 @@
+From: Fixture <fixture@bri.co.id.example>
+To: fixture@example.invalid
+Subject: Pemindahan Dana Bank Lain Dalam Negeri
+Content-Type: text/html; charset="utf-8"
+Content-Transfer-Encoding: quoted-printable
+MIME-Version: 1.0
+
+<html><body><h1>Transaksi Berhasil</h1><table><tr><td>Tanggal</td><td>12 Nov =
+2026 15:23 WIB</td></tr><tr><td>Nomor Referensi</td><td>900000000004</td></tr=
+><tr><td>Jenis Transaksi</td><td>Transfer BI-FAST</td></tr><tr><td>Bank Pener=
+ima</td><td>BANK JAGO</td></tr><tr><td>Alias Penerima</td><td>Penerima Contoh=
+</td></tr><tr><td>Nominal</td><td>Rp60.000</td></tr><tr><td>Biaya Admin</td><=
+td>Rp2.500</td></tr><tr><td>Total</td><td>Rp62.500</td></tr></table></body></=
+html>
