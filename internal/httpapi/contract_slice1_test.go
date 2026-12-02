@@ -25,8 +25,14 @@ func (h *harness) ownerIDOf(email string) string {
 func seedTransaction(h *harness, ownerID, categoryID, direction, description string,
 	amount int64, eventAt time.Time) string {
 	h.t.Helper()
+	bank, _, err := h.store.AddUserBank(context.Background(), ownerID,
+		store.BankSelection{CatalogID: "bank_mandiri"})
+	if err != nil {
+		h.t.Fatalf("seed bank: %v", err)
+	}
 	row, err := h.store.CreateTransaction(context.Background(), ownerID, store.TransactionInput{
-		CategoryID: categoryID, Direction: direction, AmountMinor: amount, Currency: "IDR",
+		CategoryID: categoryID, Direction: direction, BankID: bank.BankID,
+		AmountMinor: amount, Currency: "IDR",
 		EventAt: eventAt, Description: description,
 	}, eventAt)
 	if err != nil {

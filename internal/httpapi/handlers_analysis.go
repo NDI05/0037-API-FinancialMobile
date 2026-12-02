@@ -17,6 +17,7 @@ import (
 
 type analysisRequest struct {
 	MonthID       string          `json:"monthId"`
+	BankID        string          `json:"bankId"`
 	InputRevision int             `json:"inputRevision"`
 	Payload       json.RawMessage `json:"payload"`
 }
@@ -62,6 +63,10 @@ func (s *Server) createAnalysis(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	info, _ := authFrom(r)
+	bankID, ok := s.ownerBankParam(w, r, info.OwnerID, body.BankID)
+	if !ok {
+		return
+	}
 	if pending, err := s.Store.HasPendingDeletion(r.Context(), info.OwnerID); err == nil && pending {
 		writeError(w, http.StatusConflict, "deletion_in_progress", "A deletion request is in progress", correlationOf(r))
 		return
@@ -71,7 +76,7 @@ func (s *Server) createAnalysis(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "consent_required", "AI consent has not been granted", correlationOf(r))
 		return
 	}
-	requestHash := hashAnalysisRequest(body.MonthID, body.InputRevision, body.Payload)
+	requestHash := hashAnalysisRequest(body.MonthID, bankID, body.InputRevision, body.Payload)
 	existing, existingHash, err := s.Store.FindAnalysisByIdempotency(r.Context(), info.OwnerID, idempotencyKey)
 	if err == nil {
 		if existingHash != requestHash {
@@ -92,7 +97,7 @@ func (s *Server) createAnalysis(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, analysisJSON(existing, dependencyHash, currentRevision))
 		return
 	}
-	snapshot, err := analysis.BuildConsistent(r.Context(), s.Store, info.OwnerID, body.MonthID)
+	snapshot, err := analysis.BuildConsistent(r.Context(), s.Store, info.OwnerID, body.MonthID, bankID)
 	if err != nil {
 		if errors.Is(err, analysis.ErrSnapshotUnstable) {
 			writeError(w, http.StatusConflict, "snapshot_unstable", "The monthly data changed while the snapshot was read", correlationOf(r))
@@ -111,7 +116,7 @@ func (s *Server) createAnalysis(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadGateway, "provider_unavailable", "No analysis provider is configured", correlationOf(r))
 		return
 	}
-	cached, err := s.Store.FindAnalysisByCache(r.Context(), info.OwnerID, body.MonthID,
+	cached, err := s.Store.FindAnalysisByCache(r.Context(), info.OwnerID, body.MonthID, bankID,
 		snapshot.Revision, analysis.PromptVersion, provider.ID(), provider.Model(), snapshot.Hash,
 		consent.ID, snapshot.DependencyHash)
 	if err == nil {
@@ -183,7 +188,7 @@ func (s *Server) createAnalysis(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	record, err := s.Store.InsertAnalysisGuarded(r.Context(), store.AnalysisFinalizeInput{
-		OwnerID: info.OwnerID, SessionID: info.SessionID, MonthID: body.MonthID,
+		OwnerID: info.OwnerID, SessionID: info.SessionID, MonthID: body.MonthID, BankID: bankID,
 		InputRevision: snapshot.Revision, SnapshotHash: snapshot.Hash,
 		DependencyHash: snapshot.DependencyHash, ConsentID: consent.ID,
 		Provider: provider.ID(), Model: provider.Model(), PromptVersion: analysis.PromptVersion,
@@ -246,7 +251,11 @@ func (s *Server) getAnalysis(w http.ResponseWriter, r *http.Request) {
 	if !s.retainMonth(w, r, monthID) {
 		return
 	}
-	record, err := s.Store.LatestAnalysis(r.Context(), info.OwnerID, monthID)
+	bankID, ok := s.ownerBankParam(w, r, info.OwnerID, r.URL.Query().Get("bankId"))
+	if !ok {
+		return
+	}
+	record, err := s.Store.LatestAnalysis(r.Context(), info.OwnerID, monthID, bankID)
 	if err != nil {
 		s.mapWriteError(w, r, err)
 		return
@@ -269,6 +278,7 @@ func analysisJSON(record store.AnalysisRecord, currentDependencyHash string, cur
 	}
 	return map[string]any{
 		"monthId":          record.MonthID,
+		"bankId":           nullString(record.BankID),
 		"inputRevision":    record.InputRevision,
 		"currentRevision":  currentRevision,
 		"createdAt":        record.CreatedAt,
@@ -283,8 +293,16 @@ func analysisJSON(record store.AnalysisRecord, currentDependencyHash string, cur
 	}
 }
 
-func hashAnalysisRequest(monthID string, revision int, clientPayload json.RawMessage) string {
-	raw := fmt.Sprintf("%s|%d|%s", monthID, revision, string(clientPayload))
+func hashAnalysisRequest(monthID, bankID string, revision int, clientPayload json.RawMessage) string {
+	// Keep the legacy hash for all-bank requests so an Idempotency-Key recorded before the bank
+	// dimension still replays exactly.
+	format := "%s|%d|%s"
+	args := []any{monthID, revision, string(clientPayload)}
+	if bankID != "" {
+		format = "%s|%s|%d|%s"
+		args = []any{monthID, bankID, revision, string(clientPayload)}
+	}
+	raw := fmt.Sprintf(format, args...)
 	sum := sha256.Sum256([]byte(raw))
 	return hex.EncodeToString(sum[:])
 }

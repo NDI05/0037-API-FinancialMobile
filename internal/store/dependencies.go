@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"time"
 )
 
 // SnapshotDependencies is the minimum state identity needed to prove an analysis payload is still
@@ -40,7 +39,7 @@ type queryer interface {
 }
 
 func dependenciesFor(ctx context.Context, q queryer, ownerID, monthID string) (SnapshotDependencies, error) {
-	previousID := previousMonthID(monthID)
+	previousID := PreviousMonthID(monthID)
 	targetRev, err := revisionFor(ctx, q, ownerID, monthID)
 	if err != nil {
 		return SnapshotDependencies{}, err
@@ -173,15 +172,3 @@ type stringsBuilder struct{ value string }
 
 func (b *stringsBuilder) WriteString(value string) { b.value += value }
 func (b *stringsBuilder) String() string           { return b.value }
-
-func previousMonthID(monthID string) string {
-	start, _, err := ParseMonth(monthID)
-	if err != nil {
-		return monthID
-	}
-	loc, err := time.LoadLocation("Asia/Jakarta")
-	if err != nil {
-		loc = time.FixedZone("Asia/Jakarta", 7*60*60)
-	}
-	return start.In(loc).AddDate(0, -1, 0).Format("2006-01")
-}

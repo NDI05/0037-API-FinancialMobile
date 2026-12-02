@@ -65,3 +65,15 @@ Gate runtime, UAT Google/Gmail/Azure, migrasi/deletion data, penerimaan fitur v0
 | Onboarding | `CompleteOnboarding` atomik dengan replay idempoten, guard bank aktif terakhir, dan isolasi pemilik. | PASS test store dan HTTP. |
 | Scope sesi | JWT membawa `scope`; route onboarding-safe dipisahkan dari route finance/Gmail/AI/penghapusan. | PASS test onboarding, Google, dan password. |
 | Bukti | `build`, `vet`, dan test tiga paket PASS pada `a929185`; detail di `docs/reports/evidence/DATA_IDENTITY_2026-12-02.md`. | Selesai di worktree; belum merge/push/deploy. |
+
+## Sprint Domain API — 3 Desember 2026 WIB
+
+| Area | Hasil | Status |
+|---|---|---|
+| Transaksi | `bankId`/`methodCode` pada create/get/list/patch; `MANUAL` wajib bank aktif milik owner; filter dan cursor bank-aware; trigger error dipetakan ke 400. | PASS test store/HTTP. |
+| Ringkasan | `ComputeSummaryForBank`, `PUT/GET ?bankId=`, payload tersimpan per bank, dan `previousMonth` dengan scope bank yang sama. | PASS test HTTP. |
+| Analisis | Snapshot, cache, idempotensi, record, dan `GET ?bankId=` memakai dimensi bank; request tanpa bank tetap all-bank legacy. | PASS test HTTP. |
+| Penghapusan | Akun dengan identitas Google tertaut wajib `googleIdToken` + nonce yang cocok; password fallback hanya untuk akun legacy/SSO nonaktif. | PASS test HTTP dengan JWKS lokal. |
+| Notifikasi | Preferensi opt-in default mati, registrasi perangkat idempoten, token tersegel, event/delivery hanya untuk batch delta yang dikomit, retry idempoten. | PASS test store/HTTP; transport FCM NOT RUN. |
+| Widget | Kontrak data per bank dan aturan penyimpanan privat didokumentasikan; tidak ada entity backend baru. | Dokumen PASS; render Android NOT RUN. |
+| Bukti | `build`, `vet`, `test ./...` PASS pada `feat/fm-domain`; detail di `docs/reports/evidence/DOMAIN_API_2026-12-03.md`. | Selesai di worktree; belum merge/push/deploy. |

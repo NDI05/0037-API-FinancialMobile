@@ -44,6 +44,7 @@ type PlanSummary struct {
 type Payload struct {
 	SchemaVersion          int             `json:"schemaVersion"`
 	MonthID                string          `json:"monthId"`
+	BankID                 string          `json:"bankId,omitempty"`
 	Coverage               string          `json:"coverage"`
 	GrossInflowMinor       int64           `json:"grossInflowMinor"`
 	GrossOutflowMinor      int64           `json:"grossOutflowMinor"`
@@ -73,13 +74,13 @@ var ErrSnapshotUnstable = errors.New("snapshot dependencies changed while readin
 // that commits between those reads changes the token and the read is retried, so a payload cannot
 // be labelled consistent from a mix of pre- and post-commit state without holding a transaction
 // open during the provider call.
-func BuildConsistent(ctx context.Context, s *store.Store, ownerID, monthID string) (Snapshot, error) {
+func BuildConsistent(ctx context.Context, s *store.Store, ownerID, monthID, bankID string) (Snapshot, error) {
 	for attempt := 0; attempt < 3; attempt++ {
 		before, err := s.SnapshotDependencies(ctx, ownerID, monthID)
 		if err != nil {
 			return Snapshot{}, err
 		}
-		snapshot, err := Build(ctx, s, ownerID, monthID)
+		snapshot, err := Build(ctx, s, ownerID, monthID, bankID)
 		if err != nil {
 			return Snapshot{}, err
 		}
@@ -98,8 +99,8 @@ func BuildConsistent(ctx context.Context, s *store.Store, ownerID, monthID strin
 
 // Build reads the owner's active transactions, categories and budget and produces the only payload
 // that may reach a provider. Client-supplied aggregates are never used here.
-func Build(ctx context.Context, s *store.Store, ownerID, monthID string) (Snapshot, error) {
-	summary, err := s.ComputeSummary(ctx, ownerID, monthID, time.Now())
+func Build(ctx context.Context, s *store.Store, ownerID, monthID, bankID string) (Snapshot, error) {
+	summary, err := s.ComputeSummaryForBank(ctx, ownerID, monthID, bankID, time.Now())
 	if err != nil {
 		return Snapshot{}, err
 	}
@@ -151,7 +152,7 @@ func Build(ctx context.Context, s *store.Store, ownerID, monthID string) (Snapsh
 	sortTotals(categoryTotals)
 
 	payload := Payload{
-		SchemaVersion: 1, MonthID: monthID, Coverage: summary.Coverage,
+		SchemaVersion: 1, MonthID: monthID, BankID: bankID, Coverage: summary.Coverage,
 		GrossInflowMinor: summary.GrossInflowMinor, GrossOutflowMinor: summary.GrossOutflowMinor,
 		NetCashFlowMinor: summary.NetMinor, ClassifiedIncomeMinor: summary.ClassifiedIncomeMinor,
 		ClassifiedExpenseMinor: summary.ClassifiedExpenseMinor,
@@ -161,7 +162,7 @@ func Build(ctx context.Context, s *store.Store, ownerID, monthID string) (Snapsh
 	}
 
 	previousID := previousMonthID(monthID)
-	previous, err := s.ComputeSummary(ctx, ownerID, previousID, time.Now())
+	previous, err := s.ComputeSummaryForBank(ctx, ownerID, previousID, bankID, time.Now())
 	if err != nil {
 		return Snapshot{}, err
 	}

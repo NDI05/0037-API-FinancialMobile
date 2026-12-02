@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/pam/recap/backend-go/internal/crypto"
@@ -14,6 +15,7 @@ import (
 
 type Summary struct {
 	MonthID                string                  `json:"monthId"`
+	BankID                 string                  `json:"bankId,omitempty"`
 	InputRevision          int                     `json:"inputRevision"`
 	Coverage               string                  `json:"coverage"`
 	GrossInflowMinor       int64                   `json:"grossInflowMinor"`
@@ -37,6 +39,7 @@ type Summary struct {
 
 type StoredSummary struct {
 	MonthID       string
+	BankID        string
 	InputRevision int
 	Coverage      string
 	Payload       map[string]any
@@ -48,6 +51,20 @@ type StoredSummary struct {
 // For the boundary month it aggregates only the retained part of the month, so a clipped period
 // never reports aggregates over data the retention policy has already expired.
 func (s *Store) ComputeSummary(ctx context.Context, ownerID, monthID string, now time.Time) (Summary, error) {
+	return s.ComputeSummaryForBank(ctx, ownerID, monthID, "", now)
+}
+
+// ComputeSummaryForBank restricts the same deterministic aggregate to one owner-selected bank.
+// An empty bankID keeps the legacy all-banks behavior. A bank id that is not one of the owner's
+// selections is rejected before any row is read.
+func (s *Store) ComputeSummaryForBank(ctx context.Context, ownerID, monthID, bankID string,
+	now time.Time) (Summary, error) {
+	bankID = strings.TrimSpace(bankID)
+	if bankID != "" {
+		if err := s.ensureOwnerBank(ctx, ownerID, bankID); err != nil {
+			return Summary{}, err
+		}
+	}
 	start, end, err := ParseMonth(monthID)
 	if err != nil {
 		return Summary{}, err
@@ -57,14 +74,20 @@ func (s *Store) ComputeSummary(ctx context.Context, ownerID, monthID string, now
 		return Summary{}, err
 	}
 	start = window.ClampMonthStart(start)
-	rows, err := s.DB.QueryContext(ctx, `SELECT t.id, COALESCE(t.category_id, ''),
+	query := `SELECT t.id, COALESCE(t.category_id, ''),
 		COALESCE(c.code, ''), COALESCE(c.kind, 'UNCATEGORIZED'), t.direction, t.source,
 		t.amount_minor, t.is_internal_transfer, COALESCE(t.linked_refund_of, '')
 		FROM transactions t LEFT JOIN categories c
 		  ON c.owner_id = t.owner_id AND c.id = t.category_id
 		WHERE t.owner_id = ? AND t.deleted_at IS NULL
-		  AND t.event_at_ms >= ? AND t.event_at_ms < ?
-		ORDER BY t.event_at_ms ASC, t.id ASC`, ownerID, start.UnixMilli(), end.UnixMilli())
+		  AND t.event_at_ms >= ? AND t.event_at_ms < ?`
+	args := []any{ownerID, start.UnixMilli(), end.UnixMilli()}
+	if bankID != "" {
+		query += ` AND t.bank_id = ?`
+		args = append(args, bankID)
+	}
+	query += ` ORDER BY t.event_at_ms ASC, t.id ASC`
+	rows, err := s.DB.QueryContext(ctx, query, args...)
 	if err != nil {
 		return Summary{}, err
 	}
@@ -113,7 +136,7 @@ func (s *Store) ComputeSummary(ctx context.Context, ownerID, monthID string, now
 		return Summary{}, err
 	}
 	return Summary{
-		MonthID: monthID, InputRevision: revision, Coverage: coverage,
+		MonthID: monthID, BankID: bankID, InputRevision: revision, Coverage: coverage,
 		GrossInflowMinor: totals.GrossInflowMinor, GrossOutflowMinor: totals.GrossOutflowMinor,
 		NetMinor: totals.NetMinor, ClassifiedIncomeMinor: totals.ClassifiedIncomeMinor,
 		ClassifiedExpenseMinor: totals.ClassifiedExpenseMinor,
@@ -124,6 +147,20 @@ func (s *Store) ComputeSummary(ctx context.Context, ownerID, monthID string, now
 		TransferCount: totals.TransferCount, CategoryTotals: categoryTotals,
 		GeneratedAt: now.UTC(), EmailDerived: true,
 	}, nil
+}
+
+// PreviousMonthID returns the calendar month before monthID in Asia/Jakarta. Invalid input is
+// returned unchanged so callers can surface the original parse error.
+func PreviousMonthID(monthID string) string {
+	start, _, err := ParseMonth(monthID)
+	if err != nil {
+		return monthID
+	}
+	loc, err := time.LoadLocation("Asia/Jakarta")
+	if err != nil {
+		loc = time.FixedZone("Asia/Jakarta", 7*60*60)
+	}
+	return start.In(loc).AddDate(0, -1, 0).Format("2006-01")
 }
 
 func (s *Store) MonthRevision(ctx context.Context, ownerID, monthID string) (int, error) {
@@ -196,8 +233,15 @@ func (s *Store) categoryLabels(ctx context.Context, ownerID string) (map[string]
 	return labels, rows.Err()
 }
 
-// UpsertSummary stores the client-supplied aggregate used by the v0.3 Android sync.
-func (s *Store) UpsertSummary(ctx context.Context, ownerID, monthID string, inputRevision int, payload map[string]any, now time.Time) (StoredSummary, error) {
+// UpsertSummary stores the client-supplied aggregate used by the v0.3 Android sync. bankID empty
+// keeps the legacy all-banks row; a bank id stores the per-bank aggregate alongside it.
+func (s *Store) UpsertSummary(ctx context.Context, ownerID, monthID, bankID string, inputRevision int, payload map[string]any, now time.Time) (StoredSummary, error) {
+	bankID = strings.TrimSpace(bankID)
+	if bankID != "" {
+		if err := s.ensureOwnerBank(ctx, ownerID, bankID); err != nil {
+			return StoredSummary{}, err
+		}
+	}
 	sealed, err := crypto.SealJSON(payload, s.DataKey, s.KeyVersion, ownerID, "summary")
 	if err != nil {
 		return StoredSummary{}, err
@@ -207,29 +251,30 @@ func (s *Store) UpsertSummary(ctx context.Context, ownerID, monthID string, inpu
 		coverage = "PARTIAL"
 	}
 	_, err = s.DB.ExecContext(ctx, `INSERT INTO summaries
-		(id, owner_id, month_id, input_revision, coverage, ciphertext, iv, tag, key_version, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		(id, owner_id, month_id, bank_id, input_revision, coverage, ciphertext, iv, tag, key_version, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(owner_id, COALESCE(bank_id, ''), month_id) DO UPDATE SET
 			input_revision = excluded.input_revision,
 			coverage = excluded.coverage, ciphertext = excluded.ciphertext, iv = excluded.iv,
 			tag = excluded.tag, key_version = excluded.key_version, updated_at = excluded.updated_at`,
-		NewID("sum"), ownerID, monthID, inputRevision, coverage, sealed.Ciphertext, sealed.IV,
-		sealed.Tag, s.KeyVersion, nowString(now), nowString(now))
+		NewID("sum"), ownerID, monthID, nullableString(bankID), inputRevision, coverage,
+		sealed.Ciphertext, sealed.IV, sealed.Tag, s.KeyVersion, nowString(now), nowString(now))
 	if err != nil {
 		return StoredSummary{}, err
 	}
-	return s.GetStoredSummary(ctx, ownerID, monthID)
+	return s.GetStoredSummary(ctx, ownerID, monthID, bankID)
 }
 
-func (s *Store) GetStoredSummary(ctx context.Context, ownerID, monthID string) (StoredSummary, error) {
-	row := s.DB.QueryRowContext(ctx, `SELECT input_revision, coverage, ciphertext, iv, tag,
-		key_version, created_at, updated_at FROM summaries WHERE owner_id = ? AND month_id = ?`,
-		ownerID, monthID)
+func (s *Store) GetStoredSummary(ctx context.Context, ownerID, monthID, bankID string) (StoredSummary, error) {
+	row := s.DB.QueryRowContext(ctx, `SELECT COALESCE(bank_id, ''), input_revision, coverage, ciphertext, iv, tag,
+		key_version, created_at, updated_at FROM summaries
+		WHERE owner_id = ? AND month_id = ? AND COALESCE(bank_id, '') = ?`,
+		ownerID, monthID, bankID)
 	var stored StoredSummary
 	var ciphertext, iv, tag []byte
 	var keyVersion int
 	var created, updated string
-	if err := row.Scan(&stored.InputRevision, &stored.Coverage, &ciphertext, &iv, &tag,
+	if err := row.Scan(&stored.BankID, &stored.InputRevision, &stored.Coverage, &ciphertext, &iv, &tag,
 		&keyVersion, &created, &updated); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return StoredSummary{}, ErrNotFound
