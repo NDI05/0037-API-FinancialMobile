@@ -5,6 +5,7 @@
 **Commit implementasi:** `68638aa` (`feat(onboarding): add bank identity, onboarding scope, and bank ledger link`)
 **Commit test/verifikasi:** `a407839` (`test(onboarding): cover rollback, legacy scope, and manual update guard`)
 **Commit perbaikan replay:** `1cd0601` (`fix(onboarding): allow empty replay after registration is complete`)
+**Commit katalog:** `9bf14f3` (`chore(onboarding): pin active bank catalog count at 34`)
 **Lingkup:** migrasi `023`–`029`, store bank/onboarding, scope sesi, route gate, katalog bank, dan test.
 
 Tidak ada secret, token, alamat email nyata, atau nilai transaksi produksi di dokumen ini. Semua
@@ -34,6 +35,9 @@ ini).
 | `./scripts/go.sh test ./internal/auth -count=1` | PASS |
 | `./scripts/go.sh test ./internal/httpapi -run 'TestGoogleOnboardingScopeGateAndCompletion\|TestLegacyLinkedGoogleAccountWithoutCompletionEntersOnboarding\|TestOnboardingSessionCanLogout\|TestPasswordLoginRemainsFullSession\|TestBankCatalogSearchAliasHTTP\|TestUserBankManagementAndOwnerIsolationHTTP\|TestOnboardingSessionCannotArchiveBank\|TestGoogleLinkAndLoginFlow\|TestGoogleSSODirectRegistrationProvisionsUser' -count=1 -v` | PASS 9/9 |
 | `./scripts/go.sh test ./internal/store ./internal/httpapi ./internal/auth -count=1` | `store` PASS, `auth` PASS, `httpapi` FAIL 62 test top-level |
+
+Assertion katalog diperketat menjadi tepat **34** entri pada `9bf14f3`; `./internal/store` dan
+`./internal/auth` dijalankan ulang dan PASS.
 
 Kegagalan suite HTTP penuh **bukan** dari route onboarding baru. 58 keluaran berakar pada
 `manual_bank_required`: test finance lama membuat transaksi `MANUAL` tanpa `bank_id`, dan trigger
