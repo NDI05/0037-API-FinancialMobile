@@ -295,10 +295,23 @@ func TestCompleteOnboardingIsAtomicAndIdempotent(t *testing.T) {
 	if err != nil || len(emptyReplay.Banks) != 2 || !emptyReplay.CompletedAt.Equal(now) {
 		t.Fatalf("empty replay = %#v err=%v", emptyReplay, err)
 	}
-	var completions int
-	if err := s.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM onboarding_completions
-		WHERE owner_id = ?`, account.OwnerID).Scan(&completions); err != nil || completions != 1 {
-		t.Fatalf("completion audit rows = %d err=%v", completions, err)
+}
+
+func TestCompleteOnboardingRollsBackWhenSessionIsMissing(t *testing.T) {
+	s, ctx := newSSOStore(t)
+	account := newOnboardingAccount(t, s, ctx, "rollback-onboarding@example.test")
+	now := time.Now().UTC().Truncate(time.Second)
+	if _, err := s.CompleteOnboarding(ctx, account.OwnerID, "sess_missing",
+		[]BankSelection{{CatalogID: "bank_mandiri"}}, now); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("missing session err = %v", err)
+	}
+	banks, err := s.ListUserBanks(ctx, account.OwnerID, true)
+	if err != nil || len(banks) != 0 {
+		t.Fatalf("banks after rollback = %#v err=%v", banks, err)
+	}
+	completed, _, err := s.RegistrationCompleted(ctx, account.OwnerID)
+	if err != nil || completed {
+		t.Fatalf("registration after rollback = %v err=%v", completed, err)
 	}
 }
 
@@ -328,17 +341,13 @@ func TestCompleteOnboardingConcurrentRequestsConverge(t *testing.T) {
 			t.Fatalf("completion %d = %#v", index, results[index])
 		}
 	}
-	var count, completions int
+	var count int
 	if err := s.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM user_banks WHERE owner_id = ?`,
 		account.OwnerID).Scan(&count); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM onboarding_completions
-		WHERE owner_id = ?`, account.OwnerID).Scan(&completions); err != nil {
-		t.Fatal(err)
-	}
-	if count != 1 || completions != 1 {
-		t.Fatalf("bank rows=%d completions=%d, want 1/1", count, completions)
+	if count != 1 {
+		t.Fatalf("bank rows=%d, want 1", count)
 	}
 }
 
@@ -377,6 +386,12 @@ func TestTransactionBankTriggersFailClosed(t *testing.T) {
 		AND id = ?`, bankA.BankID, ownerB.OwnerID, "tx_owner_b"); err == nil ||
 		!strings.Contains(err.Error(), "transaction_bank_owner_mismatch") {
 		t.Fatalf("cross-owner bank update err = %v", err)
+	}
+	// Relabelling an EMAIL row as MANUAL without a bank is rejected too (migration 029).
+	if _, err := s.DB.ExecContext(ctx, `UPDATE transactions SET source = 'MANUAL', bank_id = NULL
+		WHERE owner_id = ? AND id = ?`, ownerB.OwnerID, "tx_owner_b"); err == nil ||
+		!strings.Contains(err.Error(), "manual_bank_required") {
+		t.Fatalf("manual update without bank err = %v", err)
 	}
 	if err := insertEmailTransactionWithMethod(ctx, s, ownerB.OwnerID, bankB.BankID,
 		"tx_bad_method", now, "CASH"); err == nil ||

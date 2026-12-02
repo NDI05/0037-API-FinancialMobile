@@ -153,6 +153,55 @@ func TestPasswordLoginRemainsFullSession(t *testing.T) {
 	requireStatus(t, status, http.StatusOK, body)
 }
 
+func TestLegacyLinkedGoogleAccountWithoutCompletionEntersOnboarding(t *testing.T) {
+	h := newGoogleHarness(t)
+	h.register("legacy-google@example.test")
+	access, _ := h.login("legacy-google@example.test")
+
+	// Link a Google identity through the onboarding-safe route, then simulate a pre-migration row
+	// that has an identity but no completion timestamp.
+	nonce := h.nonce(t)
+	status, body := h.link(t, access, h.tokenFor(t, "legacy-linked-sub", nonce, nil), nonce)
+	requireStatus(t, status, http.StatusOK, body)
+	if _, err := h.store.DB.Exec(`UPDATE users SET registration_completed_at = NULL
+		WHERE email = ?`, "legacy-google@example.test"); err != nil {
+		t.Fatal(err)
+	}
+
+	nonce = h.nonce(t)
+	status, session := h.googleLogin(t, h.tokenFor(t, "legacy-linked-sub", nonce, nil), nonce)
+	requireStatus(t, status, http.StatusOK, session)
+	if session["registrationRequired"] != true || session["sessionScope"] != "onboarding" ||
+		session["registrationCompletedAt"] != nil {
+		t.Fatalf("legacy linked google session = %#v", session)
+	}
+	if banks, ok := session["banks"].([]any); !ok || len(banks) != 0 {
+		t.Fatalf("legacy linked google banks = %#v", session["banks"])
+	}
+	status, completed := h.request("POST", "/v1/onboarding/complete",
+		session["accessToken"].(string),
+		map[string]any{"banks": []any{map[string]any{"catalogId": "bank_bca"}}})
+	requireStatus(t, status, http.StatusOK, completed)
+	if completed["sessionScope"] != "full" || len(completed["banks"].([]any)) != 1 {
+		t.Fatalf("legacy linked completion = %#v", completed)
+	}
+}
+
+func TestOnboardingSessionCanLogout(t *testing.T) {
+	h := newGoogleHarness(t)
+	nonce := h.nonce(t)
+	status, session := h.googleLogin(t, h.tokenFor(t, "logout-onboarding-sub", nonce, nil), nonce)
+	requireStatus(t, status, http.StatusOK, session)
+	access := session["accessToken"].(string)
+	status, body := h.request("DELETE", "/v1/sessions", access, nil)
+	requireStatus(t, status, http.StatusNoContent, body)
+	status, body = h.request("GET", "/v1/onboarding/status", access, nil)
+	requireStatus(t, status, http.StatusUnauthorized, body)
+	if body["code"] != "session_stale" {
+		t.Fatalf("logged-out onboarding token = %#v", body)
+	}
+}
+
 func TestBankCatalogSearchAliasHTTP(t *testing.T) {
 	h := newHarness(t)
 	h.register("catalog@example.test")

@@ -139,9 +139,9 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_ = s.Store.ClearLoginFailures(r.Context(), key)
-	// Password accounts keep their legacy normal-login behavior. An account that predates
-	// onboarding (or was backfilled with NULL because it has a Google link) is completed here
-	// rather than being forced through a bank step it never had.
+	// Legacy password accounts may predate the onboarding migration. They keep the old normal-login
+	// behavior and are completed here without inventing a bank. Google-provisioned accounts have no
+	// usable password, so they cannot take this path.
 	if account.RegistrationCompletedAt == nil {
 		if err := s.Store.MarkRegistrationCompleted(r.Context(), account.OwnerID, now); err != nil {
 			s.databaseOrInternal(w, r, err)
