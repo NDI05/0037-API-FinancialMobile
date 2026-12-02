@@ -35,13 +35,19 @@ type ImportCandidate struct {
 	Fingerprint string
 	// SourceRef is the opaque device reference `UIDVALIDITY:UID` of the notification. It is
 	// optional for older clients, sealed at rest, and is the repair identity for this row.
-	SourceRef     string
-	Status        string
-	Reason        string
-	Direction     string
-	AmountMinor   int64
-	EventAt       time.Time
-	CategoryID    string
+	SourceRef   string
+	Status      string
+	Reason      string
+	Direction   string
+	AmountMinor int64
+	EventAt     time.Time
+	CategoryID  string
+	// BankID is the owner's selected user_banks id (ub_...). It is optional for legacy import
+	// clients; the Gmail source gate always sets it from the verified bank_import_sources row.
+	BankID string
+	// MethodCode is the proven QRIS/TRANSFER/BI_FAST method. A method is only accepted together
+	// with an owner-scoped BankID so a legacy client cannot attach an unsourced method.
+	MethodCode    string
 	ParserVersion string
 	Confidence    float64
 	Description   string
@@ -167,12 +173,27 @@ func (s *Store) ImportBatch(ctx context.Context, ownerID, jobID, batchKey, reque
 	if err := window.ValidateMonth(jobStart, jobEnd); err != nil {
 		return ImportBatchCounts{}, nil, false, err
 	}
+	bankSeen := map[string]bool{}
 	for _, candidate := range candidates {
 		if err := validateImportCandidate(candidate); err != nil {
 			return ImportBatchCounts{}, nil, false, err
 		}
 		if err := validateAttributes(candidate.Attributes); err != nil {
 			return ImportBatchCounts{}, nil, false, err
+		}
+		if candidate.MethodCode != "" && candidate.BankID == "" {
+			return ImportBatchCounts{}, nil, false, ErrInvalidBankSelection
+		}
+		if candidate.BankID != "" && !bankSeen[candidate.BankID] {
+			var found int
+			if err := s.DB.QueryRowContext(ctx, `SELECT 1 FROM user_banks
+				WHERE owner_id = ? AND bank_id = ?`, ownerID, candidate.BankID).Scan(&found); err != nil {
+				if errors.Is(err, sql.ErrNoRows) {
+					return ImportBatchCounts{}, nil, false, ErrInvalidBankSelection
+				}
+				return ImportBatchCounts{}, nil, false, err
+			}
+			bankSeen[candidate.BankID] = true
 		}
 		if candidate.Status == "PARSED" && monthIDFor(candidate.EventAt) != jobMonth {
 			return ImportBatchCounts{}, nil, false, fmt.Errorf("invalid candidate eventAt: outside the import month %s", jobMonth)
@@ -280,19 +301,26 @@ func (s *Store) ImportBatch(ctx context.Context, ownerID, jobID, batchKey, reque
 		// is what makes a post-repair re-import a duplicate instead of a new row.
 		transactionID := NewID("tx")
 		result, err := tx.ExecContext(ctx, `INSERT INTO transactions
-			(id, owner_id, category_id, direction, source, amount_minor, currency, event_at_ms,
-			 month_id, fingerprint, parser_version, parser_confidence, category_origin,
-			 sensitive_ciphertext, sensitive_iv, sensitive_tag, key_version,
+			(id, owner_id, category_id, bank_id, method_code, direction, source, amount_minor,
+			 currency, event_at_ms, month_id, fingerprint, parser_version, parser_confidence,
+			 category_origin, sensitive_ciphertext, sensitive_iv, sensitive_tag, key_version,
 			 source_ref_ciphertext, source_ref_iv, source_ref_tag, source_ref_key_version,
 			 source_ref_hash, is_internal_transfer, linked_refund_of, revision, created_at, updated_at)
-			VALUES (?, ?, ?, ?, 'EMAIL', ?, 'IDR', ?, ?, ?, ?, ?, 'IMPORTED', ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, 0, ?, ?)
+			VALUES (?, ?, ?, ?, ?, ?, 'EMAIL', ?, 'IDR', ?, ?, ?, ?, ?, 'IMPORTED', ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, 0, ?, ?)
 			ON CONFLICT DO NOTHING`,
-			transactionID, ownerID, nullableString(candidate.CategoryID), candidate.Direction,
-			candidate.AmountMinor, candidate.EventAt.UnixMilli(), monthID, candidate.Fingerprint,
-			candidate.ParserVersion, candidate.Confidence, sealed.Ciphertext, sealed.IV, sealed.Tag,
-			s.KeyVersion, refCipher, refIV, refTag, refVersion, refHash,
-			nowString(now), nowString(now))
+			transactionID, ownerID, nullableString(candidate.CategoryID),
+			nullableString(candidate.BankID), nullableString(candidate.MethodCode),
+			candidate.Direction, candidate.AmountMinor, candidate.EventAt.UnixMilli(), monthID,
+			candidate.Fingerprint, candidate.ParserVersion, candidate.Confidence,
+			sealed.Ciphertext, sealed.IV, sealed.Tag, s.KeyVersion, refCipher, refIV, refTag,
+			refVersion, refHash, nowString(now), nowString(now))
 		if err != nil {
+			switch {
+			case strings.Contains(err.Error(), "transaction_bank_owner_mismatch"):
+				return ImportBatchCounts{}, nil, false, ErrInvalidBankSelection
+			case strings.Contains(err.Error(), "invalid_method_code"):
+				return ImportBatchCounts{}, nil, false, ErrInvalidMethodCode
+			}
 			return ImportBatchCounts{}, nil, false, err
 		}
 		affected, _ := result.RowsAffected()
@@ -430,6 +458,9 @@ func validateImportCandidate(candidate ImportCandidate) error {
 	}
 	if candidate.ParserVersion == "" || len(candidate.ParserVersion) > 64 {
 		return fmt.Errorf("candidate parserVersion is invalid")
+	}
+	if err := ValidateTransactionMethodCode(candidate.MethodCode); err != nil {
+		return err
 	}
 	return nil
 }
