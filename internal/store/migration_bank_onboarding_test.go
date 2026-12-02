@@ -87,6 +87,42 @@ func TestFreshDatabaseReachesOnboardingSchema(t *testing.T) {
 	assertNoForeignKeyViolations(t, db)
 }
 
+// The bank dimension replaced UNIQUE(owner_id, month_id) with an expression unique index. The
+// legacy summary upsert targets those columns, so it must still resolve to a unique constraint
+// after migration 025.
+func TestSummaryUpsertSurvivesBankDimensionMigration(t *testing.T) {
+	ctx := context.Background()
+	db, err := Open(ctx, config.Database{URL: "file:" + filepath.Join(t.TempDir(), "pam.db")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	s := New(db, make([]byte, 32), 1)
+	account, err := s.CreateAccount(ctx, "summary-bank@example.test", "Summary",
+		testBankDigest(), time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	if _, err := s.UpsertSummary(ctx, account.OwnerID, "2026-11", 1,
+		map[string]any{"coverage": "PARTIAL"}, now); err != nil {
+		t.Fatalf("first upsert: %v", err)
+	}
+	stored, err := s.UpsertSummary(ctx, account.OwnerID, "2026-11", 2,
+		map[string]any{"coverage": "FULL"}, now.Add(time.Minute))
+	if err != nil {
+		t.Fatalf("second upsert: %v", err)
+	}
+	if stored.InputRevision != 2 || stored.Coverage != "FULL" {
+		t.Fatalf("upsert did not replace the legacy row: %#v", stored)
+	}
+	var count int
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM summaries WHERE owner_id = ? AND month_id = ?`,
+		account.OwnerID, "2026-11").Scan(&count); err != nil || count != 1 {
+		t.Fatalf("summary rows = %d err=%v, want 1", count, err)
+	}
+}
+
 func TestUpgradeFrom022PreservesLegacyDataAndLeavesBanksNull(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "pam.db")

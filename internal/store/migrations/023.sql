@@ -1,7 +1,7 @@
 -- Finance Mobile v0.3 onboarding identity and curated bank catalog.
 --
 -- registration_completed_at is NULL until the owner has saved at least one bank through the
--- onboarding flow. Password accounts keep their legacy behavior (migration 029 backfills them).
+-- onboarding flow. Password accounts keep their legacy behavior (migration 028 backfills them).
 ALTER TABLE users ADD COLUMN registration_completed_at TEXT;
 
 -- Onboarding sessions may only use the small onboarding-safe route set. Existing sessions are
