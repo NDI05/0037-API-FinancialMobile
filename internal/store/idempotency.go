@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/pam/recap/backend-go/internal/crypto"
@@ -51,6 +52,17 @@ func (s *Store) CreateTransactionIdempotent(ctx context.Context, ownerID, key, r
 	}
 	if input.Source != "MANUAL" {
 		return TransactionCreateResult{}, fmt.Errorf("idempotent create is only for manual transactions")
+	}
+	input.BankID = strings.TrimSpace(input.BankID)
+	input.MethodCode = strings.TrimSpace(input.MethodCode)
+	if input.BankID == "" {
+		return TransactionCreateResult{}, ErrManualBankRequired
+	}
+	if err := s.ensureActiveOwnerBank(ctx, ownerID, input.BankID); err != nil {
+		return TransactionCreateResult{}, err
+	}
+	if err := ValidateTransactionMethodCode(input.MethodCode); err != nil {
+		return TransactionCreateResult{}, err
 	}
 	if input.CategoryOrigin == "" {
 		input.CategoryOrigin = "USER"
@@ -116,14 +128,16 @@ func (s *Store) tryCreateIdempotent(ctx context.Context, ownerID, key, requestHa
 	}
 	id := NewID("tx")
 	_, err = tx.ExecContext(ctx, `INSERT INTO transactions
-		(id, owner_id, category_id, direction, source, amount_minor, currency, event_at_ms,
+		(id, owner_id, category_id, direction, source, bank_id, method_code,
+		 amount_minor, currency, event_at_ms,
 		 month_id, fingerprint, parser_version, parser_confidence, category_origin,
 		 sensitive_ciphertext, sensitive_iv, sensitive_tag, key_version,
 		 is_internal_transfer, linked_refund_of, revision, created_at, updated_at)
-		VALUES (?, ?, ?, ?, 'MANUAL', ?, ?, ?, ?, ?, NULL, 0, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
-		id, ownerID, nullableString(input.CategoryID), input.Direction, input.AmountMinor,
-		input.Currency, input.EventAt.UnixMilli(), monthIDFor(input.EventAt), fingerprint,
-		input.CategoryOrigin, sealed.Ciphertext, sealed.IV, sealed.Tag, s.KeyVersion,
+		VALUES (?, ?, ?, ?, 'MANUAL', ?, ?, ?, ?, ?, ?, ?, NULL, 0, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
+		id, ownerID, nullableString(input.CategoryID), input.Direction,
+		nullableString(input.BankID), nullableString(input.MethodCode),
+		input.AmountMinor, input.Currency, input.EventAt.UnixMilli(), monthIDFor(input.EventAt),
+		fingerprint, input.CategoryOrigin, sealed.Ciphertext, sealed.IV, sealed.Tag, s.KeyVersion,
 		boolInt(input.IsInternalTransfer), nullableString(input.LinkedRefundOf),
 		nowString(now), nowString(now))
 	if err != nil {
@@ -131,7 +145,7 @@ func (s *Store) tryCreateIdempotent(ctx context.Context, ownerID, key, requestHa
 			// Another writer may have committed the same key between our SELECT and INSERT.
 			return TransactionCreateResult{}, true, nil
 		}
-		return TransactionCreateResult{}, false, err
+		return TransactionCreateResult{}, false, mapTransactionConstraintError(err)
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO http_idempotency
 		(id, owner_id, operation, idem_key, request_hash, result_id, created_at)

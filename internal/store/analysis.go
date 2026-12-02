@@ -38,6 +38,7 @@ type AnalysisResponse struct {
 type AnalysisRecord struct {
 	ID                string
 	MonthID           string
+	BankID            string
 	InputRevision     int
 	Provider          string
 	Model             string
@@ -49,33 +50,35 @@ type AnalysisRecord struct {
 	DependencyHash    string
 }
 
-func (s *Store) FindAnalysisByCache(ctx context.Context, ownerID, monthID string, revision int,
+func (s *Store) FindAnalysisByCache(ctx context.Context, ownerID, monthID, bankID string, revision int,
 	promptVersion, provider, model, snapshotHash, consentID, dependencyHash string) (AnalysisRecord, error) {
-	row := s.DB.QueryRowContext(ctx, `SELECT id, month_id, input_revision, provider, model,
+	row := s.DB.QueryRowContext(ctx, `SELECT id, month_id, COALESCE(bank_id, ''), input_revision, provider, model,
 		prompt_version, ciphertext, iv, tag, key_version, status, regeneration_count, created_at,
 		dependency_hash
-		FROM analyses WHERE owner_id = ? AND month_id = ? AND input_revision = ?
+		FROM analyses WHERE owner_id = ? AND month_id = ? AND COALESCE(bank_id, '') = ?
+		  AND input_revision = ?
 		  AND prompt_version = ? AND provider = ? AND model = ?
 		  AND snapshot_hash = ? AND consent_id = ? AND dependency_hash = ? AND status = 'AVAILABLE'
-		ORDER BY created_at DESC LIMIT 1`, ownerID, monthID, revision, promptVersion, provider, model,
+		ORDER BY created_at DESC LIMIT 1`, ownerID, monthID, bankID, revision, promptVersion, provider, model,
 		snapshotHash, consentID, dependencyHash)
 	record, _, err := s.scanAnalysis(ctx, row, ownerID, false)
 	return record, err
 }
 
 func (s *Store) FindAnalysisByIdempotency(ctx context.Context, ownerID, key string) (AnalysisRecord, string, error) {
-	row := s.DB.QueryRowContext(ctx, `SELECT id, month_id, input_revision, provider, model,
+	row := s.DB.QueryRowContext(ctx, `SELECT id, month_id, COALESCE(bank_id, ''), input_revision, provider, model,
 		prompt_version, ciphertext, iv, tag, key_version, status, regeneration_count, created_at,
 		dependency_hash, request_hash FROM analyses WHERE owner_id = ? AND idempotency_key = ?`, ownerID, key)
 	return s.scanAnalysis(ctx, row, ownerID, true)
 }
 
-func (s *Store) LatestAnalysis(ctx context.Context, ownerID, monthID string) (AnalysisRecord, error) {
-	row := s.DB.QueryRowContext(ctx, `SELECT id, month_id, input_revision, provider, model,
+func (s *Store) LatestAnalysis(ctx context.Context, ownerID, monthID, bankID string) (AnalysisRecord, error) {
+	row := s.DB.QueryRowContext(ctx, `SELECT id, month_id, COALESCE(bank_id, ''), input_revision, provider, model,
 		prompt_version, ciphertext, iv, tag, key_version, status, regeneration_count, created_at,
 		dependency_hash
-		FROM analyses WHERE owner_id = ? AND month_id = ? ORDER BY created_at DESC LIMIT 1`,
-		ownerID, monthID)
+		FROM analyses WHERE owner_id = ? AND month_id = ? AND COALESCE(bank_id, '') = ?
+		ORDER BY created_at DESC LIMIT 1`,
+		ownerID, monthID, bankID)
 	record, _, err := s.scanAnalysis(ctx, row, ownerID, false)
 	return record, err
 }
@@ -84,6 +87,7 @@ type AnalysisFinalizeInput struct {
 	OwnerID           string
 	SessionID         string
 	MonthID           string
+	BankID            string
 	InputRevision     int
 	SnapshotHash      string
 	DependencyHash    string
@@ -161,8 +165,9 @@ func (s *Store) InsertAnalysisGuarded(ctx context.Context, input AnalysisFinaliz
 			return AnalysisRecord{}, ErrIdempotencyConflict
 		}
 		record, _, err := s.scanAnalysis(ctx, tx.QueryRowContext(ctx, `SELECT id, month_id,
-			input_revision, provider, model, prompt_version, ciphertext, iv, tag, key_version,
-			status, regeneration_count, created_at, dependency_hash FROM analyses WHERE id = ?`, existingID), input.OwnerID, false)
+			COALESCE(bank_id, ''), input_revision, provider, model, prompt_version, ciphertext, iv,
+			tag, key_version, status, regeneration_count, created_at, dependency_hash
+			FROM analyses WHERE id = ?`, existingID), input.OwnerID, false)
 		if err != nil {
 			return AnalysisRecord{}, err
 		}
@@ -177,12 +182,13 @@ func (s *Store) InsertAnalysisGuarded(ctx context.Context, input AnalysisFinaliz
 	}
 	id := NewID("analysis")
 	_, err = tx.ExecContext(ctx, `INSERT INTO analyses
-		(id, owner_id, month_id, summary_id, input_revision, consent_id, provider, model,
+		(id, owner_id, month_id, bank_id, summary_id, input_revision, consent_id, provider, model,
 		 prompt_version, ciphertext, iv, tag, key_version, status, validation_issues,
 		 regeneration_count, prompt_tokens, completion_tokens, idempotency_key, request_hash,
 		 snapshot_hash, dependency_hash, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'AVAILABLE', '[]', ?, ?, ?, ?, ?, ?, ?, ?)`,
-		id, input.OwnerID, input.MonthID, "server:"+input.MonthID, input.InputRevision,
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'AVAILABLE', '[]', ?, ?, ?, ?, ?, ?, ?, ?)`,
+		id, input.OwnerID, input.MonthID, nullableString(input.BankID), "server:"+input.MonthID,
+		input.InputRevision,
 		input.ConsentID, input.Provider, input.Model, input.PromptVersion, sealed.Ciphertext,
 		sealed.IV, sealed.Tag, s.KeyVersion, input.RegenerationCount,
 		nullableInt64(input.Response.PromptTokens), nullableInt64(input.Response.CompletionTokens),
@@ -203,8 +209,9 @@ func (s *Store) InsertAnalysisGuarded(ctx context.Context, input AnalysisFinaliz
 		return AnalysisRecord{}, err
 	}
 	record, _, err := s.scanAnalysis(ctx, tx.QueryRowContext(ctx, `SELECT id, month_id,
-		input_revision, provider, model, prompt_version, ciphertext, iv, tag, key_version,
-		status, regeneration_count, created_at, dependency_hash FROM analyses WHERE id = ?`, id), input.OwnerID, false)
+		COALESCE(bank_id, ''), input_revision, provider, model, prompt_version, ciphertext, iv,
+		tag, key_version, status, regeneration_count, created_at, dependency_hash
+		FROM analyses WHERE id = ?`, id), input.OwnerID, false)
 	if err != nil {
 		return AnalysisRecord{}, err
 	}
@@ -227,7 +234,7 @@ func (s *Store) scanAnalysis(ctx context.Context, row *sql.Row, ownerID string,
 	var ciphertext, iv, tag []byte
 	var keyVersion int
 	var created, hash string
-	dest := []any{&record.ID, &record.MonthID, &record.InputRevision, &record.Provider,
+	dest := []any{&record.ID, &record.MonthID, &record.BankID, &record.InputRevision, &record.Provider,
 		&record.Model, &record.PromptVersion, &ciphertext, &iv, &tag, &keyVersion,
 		&record.Status, &record.RegenerationCount, &created, &record.DependencyHash}
 	if withHash {

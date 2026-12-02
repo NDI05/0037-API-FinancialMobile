@@ -135,6 +135,8 @@ func run() error {
 		// The Gmail worker imports server-side, so it must be the one that starts the automatic
 		// categorization window: the Android client cannot know about backfilled rows.
 		gmailService.Categories = api
+		// Delta-only notification events are persisted by the store after a committed batch.
+		gmailService.Notifier = storeLayer
 		api.SetGmail(gmailService, verifier)
 		gmailCoordinator = &gmail.Coordinator{Service: gmailService, Interval: cfg.Gmail.WorkerInterval,
 			Log: logger}

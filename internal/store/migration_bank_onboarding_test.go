@@ -104,11 +104,11 @@ func TestSummaryUpsertSurvivesBankDimensionMigration(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Now().UTC()
-	if _, err := s.UpsertSummary(ctx, account.OwnerID, "2026-11", 1,
+	if _, err := s.UpsertSummary(ctx, account.OwnerID, "2026-11", "", 1,
 		map[string]any{"coverage": "PARTIAL"}, now); err != nil {
 		t.Fatalf("first upsert: %v", err)
 	}
-	stored, err := s.UpsertSummary(ctx, account.OwnerID, "2026-11", 2,
+	stored, err := s.UpsertSummary(ctx, account.OwnerID, "2026-11", "", 2,
 		map[string]any{"coverage": "FULL"}, now.Add(time.Minute))
 	if err != nil {
 		t.Fatalf("second upsert: %v", err)

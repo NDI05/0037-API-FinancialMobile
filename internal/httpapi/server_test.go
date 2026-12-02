@@ -29,6 +29,8 @@ type harness struct {
 	server *httptest.Server
 	store  *store.Store
 	api    *Server
+	bankMu sync.Mutex
+	banks  map[string]string
 }
 
 func newHarness(t *testing.T) *harness {
@@ -72,7 +74,7 @@ func newHarnessWithConfig(t *testing.T, provider llm.Provider, extraEnv map[stri
 	api := New(s, cfg, issuer, testLogger(), provider)
 	server := httptest.NewServer(api.Handler())
 	t.Cleanup(func() { server.Close(); s.Close() })
-	return &harness{t: t, server: server, store: s, api: api}
+	return &harness{t: t, server: server, store: s, api: api, banks: map[string]string{}}
 }
 
 func (h *harness) request(method, path, token string, body any) (int, map[string]any) {
@@ -91,6 +93,16 @@ func (h *harness) requestWithHeaders(method, path, token string, body any,
 		}
 		if headers["Idempotency-Key"] == "" {
 			headers["Idempotency-Key"] = fmt.Sprintf("test-tx-%d", idempotencyCounter.Add(1))
+		}
+		// Legacy contract fixtures predate the bank dimension. Give each owner one synthetic
+		// Mandiri selection and attach it only when the caller did not send bankId explicitly, so
+		// explicit empty/invalid bank ids still exercise the fail-closed path.
+		if fields, ok := body.(map[string]any); ok {
+			if _, explicit := fields["bankId"]; !explicit {
+				if bankID := h.defaultBank(token); bankID != "" {
+					fields["bankId"] = bankID
+				}
+			}
 		}
 	}
 	var reader io.Reader
@@ -151,6 +163,31 @@ func (h *harness) login(email string) (string, string) {
 		h.t.Fatalf("login %s: %d %#v", email, status, body)
 	}
 	return body["accessToken"].(string), body["refreshToken"].(string)
+}
+
+// defaultBank resolves the synthetic Mandiri selection used by legacy HTTP fixtures. It is keyed by
+// the session owner, not the token, so replay/login tokens share one selection.
+func (h *harness) defaultBank(token string) string {
+	h.t.Helper()
+	if token == "" {
+		return ""
+	}
+	claims, err := h.api.Issuer.Parse(token, h.api.Now())
+	if err != nil {
+		return ""
+	}
+	h.bankMu.Lock()
+	defer h.bankMu.Unlock()
+	if bankID := h.banks[claims.Subject]; bankID != "" {
+		return bankID
+	}
+	bank, _, err := h.store.AddUserBank(context.Background(), claims.Subject,
+		store.BankSelection{CatalogID: "bank_mandiri"})
+	if err != nil {
+		h.t.Fatalf("seed default bank: %v", err)
+	}
+	h.banks[claims.Subject] = bank.BankID
+	return bank.BankID
 }
 
 func (h *harness) category(token, code string) string {

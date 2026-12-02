@@ -16,6 +16,7 @@ var (
 	ErrInvalidBankSelection   = errors.New("invalid bank selection")
 	ErrLastActiveBank         = errors.New("cannot archive the last active bank")
 	ErrInvalidMethodCode      = errors.New("invalid transaction method code")
+	ErrManualBankRequired     = errors.New("manual transaction requires a bank")
 )
 
 // Transaction method codes are the only values accepted by the schema trigger and the Go guard.
@@ -220,6 +221,37 @@ func (s *Store) ListUserBanks(ctx context.Context, ownerID string, includeArchiv
 		banks = append(banks, bank)
 	}
 	return banks, rows.Err()
+}
+
+// ensureOwnerBank proves that bankID is one of the owner's selections. It deliberately returns the
+// same error for an unknown id and another owner's id so the endpoint cannot be used to enumerate
+// other owners' banks.
+func (s *Store) ensureOwnerBank(ctx context.Context, ownerID, bankID string) error {
+	var archived sql.NullString
+	err := s.DB.QueryRowContext(ctx, `SELECT archived_at FROM user_banks
+		WHERE owner_id = ? AND bank_id = ?`, ownerID, bankID).Scan(&archived)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrInvalidBankSelection
+	}
+	return err
+}
+
+// ensureActiveOwnerBank additionally rejects archived selections for new writes. Archived banks
+// stay resolvable for historical rows but cannot receive new transactions.
+func (s *Store) ensureActiveOwnerBank(ctx context.Context, ownerID, bankID string) error {
+	var archived sql.NullString
+	err := s.DB.QueryRowContext(ctx, `SELECT archived_at FROM user_banks
+		WHERE owner_id = ? AND bank_id = ?`, ownerID, bankID).Scan(&archived)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrInvalidBankSelection
+	}
+	if err != nil {
+		return err
+	}
+	if archived.Valid {
+		return ErrInvalidBankSelection
+	}
+	return nil
 }
 
 func (s *Store) GetUserBank(ctx context.Context, ownerID, bankID string) (UserBank, error) {

@@ -499,8 +499,13 @@ func setupOwnerRow(t *testing.T, h *harness, email string) (owner, txID, categor
 	if err != nil {
 		t.Fatal(err)
 	}
+	bank, _, err := h.store.AddUserBank(ctx, owner, store.BankSelection{CatalogID: "bank_mandiri"})
+	if err != nil {
+		t.Fatal(err)
+	}
 	tx, err := h.store.CreateTransaction(ctx, owner, store.TransactionInput{
-		Direction: "DEBIT", Source: "MANUAL", AmountMinor: 16000, Currency: "IDR",
+		Direction: "DEBIT", Source: "MANUAL", BankID: bank.BankID,
+		AmountMinor: 16000, Currency: "IDR",
 		EventAt: time.Date(2026, 11, 19, 2, 15, 20, 0, time.UTC), Fingerprint: strings.Repeat("9", 32),
 		ParserVersion: "livin-v1", ParserConfidence: 0.9, CategoryOrigin: "IMPORTED",
 		Description: "QRIS", MerchantLabel: "BAKSO UJI",

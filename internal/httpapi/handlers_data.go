@@ -206,6 +206,8 @@ type transactionCreate struct {
 	CategoryID         string         `json:"categoryId"`
 	Direction          string         `json:"direction"`
 	Source             string         `json:"source"`
+	BankID             string         `json:"bankId"`
+	MethodCode         string         `json:"methodCode"`
 	AmountMinor        int64          `json:"amountMinor"`
 	Currency           string         `json:"currency"`
 	EventAt            string         `json:"eventAt"`
@@ -223,6 +225,8 @@ type transactionCreate struct {
 
 type transactionPatch struct {
 	CategoryID          *string         `json:"categoryId"`
+	BankID              *string         `json:"bankId"`
+	MethodCode          *string         `json:"methodCode"`
 	Description         *string         `json:"description"`
 	MerchantLabel       *string         `json:"merchantLabel"`
 	ExpectedFingerprint *string         `json:"expectedFingerprint"`
@@ -270,6 +274,7 @@ func (s *Server) createTransaction(w http.ResponseWriter, r *http.Request) {
 	result, err := s.Store.CreateTransactionIdempotent(r.Context(), info.OwnerID, idempotencyKey,
 		requestHash, store.TransactionInput{
 			CategoryID: body.CategoryID, Direction: body.Direction, Source: body.Source,
+			BankID: body.BankID, MethodCode: body.MethodCode,
 			AmountMinor: body.AmountMinor, Currency: body.Currency, EventAt: eventAt,
 			Fingerprint: body.Fingerprint, ParserVersion: body.ParserVersion,
 			ParserConfidence: body.ParserConfidence, CategoryOrigin: body.CategoryOrigin,
@@ -302,7 +307,35 @@ func validIdempotencyKey(key string) bool {
 }
 
 func hashTransactionRequest(body transactionCreate) string {
-	raw, _ := json.Marshal(body)
+	// An exact retry from a client that predates the bank dimension must keep its old hash, or an
+	// already-recorded Idempotency-Key would turn into a false 409 after deployment.
+	var raw []byte
+	if body.BankID == "" && body.MethodCode == "" {
+		legacy := struct {
+			CategoryID         string         `json:"categoryId"`
+			Direction          string         `json:"direction"`
+			Source             string         `json:"source"`
+			AmountMinor        int64          `json:"amountMinor"`
+			Currency           string         `json:"currency"`
+			EventAt            string         `json:"eventAt"`
+			Fingerprint        string         `json:"fingerprint"`
+			ParserVersion      string         `json:"parserVersion"`
+			ParserConfidence   float64        `json:"parserConfidence"`
+			CategoryOrigin     string         `json:"categoryOrigin"`
+			Description        string         `json:"description"`
+			MerchantLabel      string         `json:"merchantLabel"`
+			Note               string         `json:"note"`
+			Attributes         map[string]any `json:"attributes"`
+			IsInternalTransfer bool           `json:"isInternalTransfer"`
+			LinkedRefundOf     string         `json:"linkedRefundOf"`
+		}{body.CategoryID, body.Direction, body.Source, body.AmountMinor, body.Currency,
+			body.EventAt, body.Fingerprint, body.ParserVersion, body.ParserConfidence,
+			body.CategoryOrigin, body.Description, body.MerchantLabel, body.Note, body.Attributes,
+			body.IsInternalTransfer, body.LinkedRefundOf}
+		raw, _ = json.Marshal(legacy)
+	} else {
+		raw, _ = json.Marshal(body)
+	}
 	sum := sha256.Sum256(raw)
 	return hex.EncodeToString(sum[:])
 }
@@ -315,8 +348,8 @@ func (s *Server) listTransactions(w http.ResponseWriter, r *http.Request) {
 	}
 	limit, _ := strconv.Atoi(query.Get("limit"))
 	page, err := s.Store.ListTransactions(r.Context(), info.OwnerID, query.Get("month"),
-		query.Get("categoryId"), query.Get("direction"), query.Get("source"), query.Get("q"),
-		limit, query.Get("cursor"))
+		query.Get("categoryId"), query.Get("direction"), query.Get("source"), query.Get("bankId"),
+		query.Get("q"), limit, query.Get("cursor"))
 	if err != nil {
 		s.mapWriteError(w, r, err)
 		return
@@ -364,7 +397,8 @@ func (s *Server) updateTransaction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	transaction, err := s.Store.UpdateTransaction(r.Context(), info.OwnerID, r.PathValue("id"),
-		store.TransactionPatch{CategoryID: body.CategoryID, Description: body.Description,
+		store.TransactionPatch{CategoryID: body.CategoryID, BankID: body.BankID,
+			MethodCode: body.MethodCode, Description: body.Description,
 			MerchantLabel: body.MerchantLabel, ExpectedFingerprint: body.ExpectedFingerprint,
 			SourceRef: body.SourceRef, Note: body.Note, Attributes: body.Attributes,
 			IsInternalTransfer: body.IsInternalTransfer, LinkedRefundOf: body.LinkedRefundOf,
@@ -407,6 +441,7 @@ func transactionJSON(t store.Transaction) map[string]any {
 	return map[string]any{
 		"id": t.ID, "categoryId": nullString(t.CategoryID), "categoryCode": t.CategoryCode,
 		"categoryKind": t.CategoryKind, "direction": t.Direction, "source": t.Source,
+		"bankId": nullString(t.BankID), "methodCode": nullString(t.MethodCode),
 		"amountMinor": t.AmountMinor, "currency": t.Currency, "eventAt": t.EventAt,
 		"monthId": t.MonthID, "fingerprint": t.Fingerprint, "parserVersion": t.ParserVersion,
 		"parserConfidence": t.ParserConfidence, "categoryOrigin": func() string {
@@ -441,24 +476,33 @@ func (s *Server) putSummary(w http.ResponseWriter, r *http.Request) {
 	if !s.retainMonth(w, r, monthID) {
 		return
 	}
+	info, _ := authFrom(r)
+	bankID, ok := s.ownerBankParam(w, r, info.OwnerID, r.URL.Query().Get("bankId"))
+	if !ok {
+		return
+	}
+	if payloadBank, _ := body.Payload["bankId"].(string); payloadBank != "" && payloadBank != bankID {
+		writeError(w, http.StatusBadRequest, "invalid_request", "payload.bankId must match the query", correlationOf(r))
+		return
+	}
 	if payloadMonth, _ := body.Payload["monthId"].(string); payloadMonth != "" && payloadMonth != monthID {
 		writeError(w, http.StatusBadRequest, "invalid_request", "payload.monthId must match the path", correlationOf(r))
 		return
 	}
-	info, _ := authFrom(r)
 	if pending, err := s.Store.HasPendingDeletion(r.Context(), info.OwnerID); err == nil && pending {
 		writeError(w, http.StatusConflict, "deletion_in_progress", "A deletion request is in progress", correlationOf(r))
 		return
 	}
-	stored, err := s.Store.UpsertSummary(r.Context(), info.OwnerID, monthID, body.InputRevision,
+	stored, err := s.Store.UpsertSummary(r.Context(), info.OwnerID, monthID, bankID, body.InputRevision,
 		body.Payload, s.Now())
 	if err != nil {
-		s.databaseOrInternal(w, r, err)
+		s.mapWriteError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"monthId": stored.MonthID, "inputRevision": stored.InputRevision,
-		"coverage": stored.Coverage, "updatedAt": stored.UpdatedAt,
+		"monthId": stored.MonthID, "bankId": nullString(stored.BankID),
+		"inputRevision": stored.InputRevision,
+		"coverage":      stored.Coverage, "updatedAt": stored.UpdatedAt,
 	})
 }
 
@@ -468,7 +512,11 @@ func (s *Server) getSummary(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	info, _ := authFrom(r)
-	computed, err := s.Store.ComputeSummary(r.Context(), info.OwnerID, monthID, s.Now())
+	bankID, ok := s.ownerBankParam(w, r, info.OwnerID, r.URL.Query().Get("bankId"))
+	if !ok {
+		return
+	}
+	computed, err := s.Store.ComputeSummaryForBank(r.Context(), info.OwnerID, monthID, bankID, s.Now())
 	if err != nil {
 		s.mapWriteError(w, r, err)
 		return
@@ -481,7 +529,8 @@ func (s *Server) getSummary(w http.ResponseWriter, r *http.Request) {
 	//                client-side historical snapshot); it must not be treated as current.
 	freshness := "CURRENT"
 	response := map[string]any{
-		"monthId": computed.MonthID, "inputRevision": computed.InputRevision,
+		"monthId": computed.MonthID, "bankId": nullString(computed.BankID),
+		"inputRevision":   computed.InputRevision,
 		"currentRevision": computed.InputRevision,
 		"coverage":        computed.Coverage, "freshness": freshness,
 		"grossInflowMinor":  computed.GrossInflowMinor,
@@ -496,7 +545,24 @@ func (s *Server) getSummary(w http.ResponseWriter, r *http.Request) {
 		"transferCount": computed.TransferCount, "categoryTotals": computed.CategoryTotals,
 		"generatedAt": computed.GeneratedAt, "emailDerived": true,
 	}
-	stored, storedErr := s.Store.GetStoredSummary(r.Context(), info.OwnerID, monthID)
+	previousID := store.PreviousMonthID(monthID)
+	previous, previousErr := s.Store.ComputeSummaryForBank(r.Context(), info.OwnerID, previousID,
+		bankID, s.Now())
+	switch {
+	case previousErr == nil:
+		response["previousMonth"] = map[string]any{
+			"monthId": previous.MonthID, "netMinor": previous.NetMinor,
+			"classifiedIncomeMinor":  previous.ClassifiedIncomeMinor,
+			"classifiedExpenseMinor": previous.ClassifiedExpenseMinor,
+			"transactionCount":       previous.TransactionCount,
+		}
+	case errors.Is(previousErr, retention.ErrOutsideRetention):
+		response["previousMonth"] = nil
+	default:
+		s.databaseOrInternal(w, r, previousErr)
+		return
+	}
+	stored, storedErr := s.Store.GetStoredSummary(r.Context(), info.OwnerID, monthID, bankID)
 	switch {
 	case storedErr == nil:
 		switch {
@@ -522,6 +588,25 @@ func revisionHeader(r *http.Request) int {
 	raw := strings.Trim(r.Header.Get("If-Match"), `"`)
 	value, _ := strconv.Atoi(raw)
 	return value
+}
+
+// ownerBankParam resolves an optional bankId filter. Empty keeps the legacy all-banks view; a bank
+// id the owner does not own is rejected with the same response as an unknown selection.
+func (s *Server) ownerBankParam(w http.ResponseWriter, r *http.Request, ownerID, raw string) (string, bool) {
+	bankID := strings.TrimSpace(raw)
+	if bankID == "" {
+		return "", true
+	}
+	if _, err := s.Store.GetUserBank(r.Context(), ownerID, bankID); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			writeError(w, http.StatusBadRequest, "invalid_bank_selection",
+				"Bank selection is invalid", correlationOf(r))
+			return "", false
+		}
+		s.databaseOrInternal(w, r, err)
+		return "", false
+	}
+	return bankID, true
 }
 
 func (s *Server) mapWriteError(w http.ResponseWriter, r *http.Request, err error) {
@@ -561,6 +646,15 @@ func (s *Server) mapWriteError(w http.ResponseWriter, r *http.Request, err error
 	case errors.Is(err, store.ErrInvalidCursor):
 		writeError(w, http.StatusBadRequest, "invalid_cursor",
 			"cursor was issued for a different query; restart from the first page", correlationOf(r))
+	case errors.Is(err, store.ErrManualBankRequired):
+		writeError(w, http.StatusBadRequest, "bank_required",
+			"A bank is required for a manual transaction", correlationOf(r))
+	case errors.Is(err, store.ErrInvalidBankSelection):
+		writeError(w, http.StatusBadRequest, "invalid_bank_selection",
+			"Bank selection is invalid", correlationOf(r))
+	case errors.Is(err, store.ErrInvalidMethodCode):
+		writeError(w, http.StatusBadRequest, "invalid_method_code",
+			"methodCode must be QRIS, TRANSFER or BI_FAST", correlationOf(r))
 	default:
 		// Validation errors from the store are client errors, not 500s.
 		message := err.Error()
@@ -577,8 +671,10 @@ func (s *Server) mapWriteError(w http.ResponseWriter, r *http.Request, err error
 // --- deletion -------------------------------------------------------------------------------
 
 type deletionCreateRequest struct {
-	Password     string `json:"password"`
-	Confirmation string `json:"confirmation"`
+	Password      string `json:"password"`
+	GoogleIDToken string `json:"googleIdToken"`
+	GoogleNonce   string `json:"googleNonce"`
+	Confirmation  string `json:"confirmation"`
 }
 
 func (s *Server) createDeletion(w http.ResponseWriter, r *http.Request) {
@@ -591,25 +687,57 @@ func (s *Server) createDeletion(w http.ResponseWriter, r *http.Request) {
 			"Explicit confirmation DELETE_WORKSPACE is required", correlationOf(r))
 		return
 	}
-	if body.Password == "" {
-		writeError(w, http.StatusBadRequest, "reauth_required", "Password reauthentication is required", correlationOf(r))
-		return
-	}
 	info, _ := authFrom(r)
 	user, err := s.Store.GetUser(r.Context(), info.OwnerID)
 	if err != nil {
 		s.databaseOrInternal(w, r, err)
 		return
 	}
-	account, err := s.Store.FindAccountByEmail(r.Context(), user.Email)
-	if err != nil {
-		s.databaseOrInternal(w, r, err)
+	// A linked Google identity is the stronger reauthentication proof. Password fallback remains
+	// only for legacy/password accounts (and for a linked account while SSO is not configured), so
+	// a Google-only account can never be deleted with a password it does not have.
+	identity, identityErr := s.Store.GetGoogleIdentityByOwner(r.Context(), info.OwnerID)
+	if identityErr != nil && !errors.Is(identityErr, store.ErrGoogleIdentityNotLinked) {
+		s.databaseOrInternal(w, r, identityErr)
 		return
 	}
-	ok, err := auth.VerifyPassword(body.Password, account.Salt, account.PasswordHash, account.KDF)
-	if err != nil || !ok {
-		writeError(w, http.StatusForbidden, "reauth_failed", "Password reauthentication failed", correlationOf(r))
-		return
+	googleLinked := identityErr == nil
+	googleConfigured := s.GoogleSSO != nil && s.Config.GoogleSSO.Enabled
+	if googleLinked && googleConfigured {
+		body.GoogleIDToken = strings.TrimSpace(body.GoogleIDToken)
+		body.GoogleNonce = strings.TrimSpace(body.GoogleNonce)
+		if body.GoogleIDToken == "" || body.GoogleNonce == "" ||
+			len(body.GoogleIDToken) > googleTokenMax || len(body.GoogleNonce) > googleNonceMax {
+			writeError(w, http.StatusBadRequest, "reauth_required",
+				"Google reauthentication is required", correlationOf(r))
+			return
+		}
+		if err := s.Store.ConsumeGoogleNonce(r.Context(), body.GoogleNonce, s.Now()); err != nil {
+			writeError(w, http.StatusForbidden, "reauth_failed",
+				"Google reauthentication failed", correlationOf(r))
+			return
+		}
+		claims, err := s.GoogleSSO.Verify(r.Context(), body.GoogleIDToken, body.GoogleNonce)
+		if err != nil || claims.Issuer != identity.Issuer || claims.Subject != identity.Subject {
+			writeError(w, http.StatusForbidden, "reauth_failed",
+				"Google reauthentication failed", correlationOf(r))
+			return
+		}
+	} else {
+		if body.Password == "" {
+			writeError(w, http.StatusBadRequest, "reauth_required", "Password reauthentication is required", correlationOf(r))
+			return
+		}
+		account, err := s.Store.FindAccountByEmail(r.Context(), user.Email)
+		if err != nil {
+			s.databaseOrInternal(w, r, err)
+			return
+		}
+		ok, err := auth.VerifyPassword(body.Password, account.Salt, account.PasswordHash, account.KDF)
+		if err != nil || !ok {
+			writeError(w, http.StatusForbidden, "reauth_failed", "Password reauthentication failed", correlationOf(r))
+			return
+		}
 	}
 	receipt := store.NewID("receipt") + store.NewID("receipt")
 	receiptHash := sha256.Sum256([]byte(receipt))

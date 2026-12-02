@@ -1,0 +1,293 @@
+package store
+
+import (
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/pam/recap/backend-go/internal/crypto"
+)
+
+var (
+	ErrInvalidNotificationSettings = errors.New("invalid notification settings")
+	ErrInvalidDevice               = errors.New("invalid device registration")
+)
+
+// NotificationPreferences is the owner's explicit opt-in. Notifications are off by default and the
+// notice version records which disclosure the owner accepted.
+type NotificationPreferences struct {
+	OwnerID       string    `json:"-"`
+	Enabled       bool      `json:"enabled"`
+	NoticeVersion string    `json:"noticeVersion"`
+	UpdatedAt     time.Time `json:"updatedAt"`
+}
+
+// DeviceRegistration is the non-secret view of a registered Android install. The push token is
+// sealed at rest and never returned by the API.
+type DeviceRegistration struct {
+	ID           string     `json:"deviceId"`
+	OwnerID      string     `json:"-"`
+	InstallID    string     `json:"installId"`
+	Platform     string     `json:"platform"`
+	HasPushToken bool       `json:"hasPushToken"`
+	ActiveAt     time.Time  `json:"activeAt"`
+	RevokedAt    *time.Time `json:"revokedAt"`
+}
+
+// GetNotificationPreferences returns the stored row or the default-off value when the owner has
+// never changed the setting.
+func (s *Store) GetNotificationPreferences(ctx context.Context, ownerID string) (NotificationPreferences, error) {
+	row := s.DB.QueryRowContext(ctx, `SELECT enabled, notice_version, updated_at
+		FROM notification_preferences WHERE owner_id = ?`, ownerID)
+	prefs := NotificationPreferences{OwnerID: ownerID}
+	var enabled int
+	var updated string
+	if err := row.Scan(&enabled, &prefs.NoticeVersion, &updated); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return prefs, nil
+		}
+		return NotificationPreferences{}, err
+	}
+	prefs.Enabled = enabled == 1
+	prefs.UpdatedAt = parseTime(updated)
+	return prefs, nil
+}
+
+// UpsertNotificationPreferences stores an explicit opt-in/out. Enabling requires a bounded notice
+// version so a push can always be traced to the disclosure the owner saw.
+func (s *Store) UpsertNotificationPreferences(ctx context.Context, ownerID string, enabled bool,
+	noticeVersion string, now time.Time) (NotificationPreferences, error) {
+	noticeVersion = strings.TrimSpace(noticeVersion)
+	if len(noticeVersion) > 64 || (enabled && noticeVersion == "") {
+		return NotificationPreferences{}, ErrInvalidNotificationSettings
+	}
+	if err := s.ensureNoDeletion(ctx, ownerID); err != nil {
+		return NotificationPreferences{}, err
+	}
+	_, err := s.DB.ExecContext(ctx, `INSERT INTO notification_preferences
+		(owner_id, enabled, notice_version, updated_at) VALUES (?, ?, ?, ?)
+		ON CONFLICT(owner_id) DO UPDATE SET enabled = excluded.enabled,
+			notice_version = excluded.notice_version, updated_at = excluded.updated_at`,
+		ownerID, boolInt(enabled), noticeVersion, nowString(now))
+	if err != nil {
+		return NotificationPreferences{}, err
+	}
+	return s.GetNotificationPreferences(ctx, ownerID)
+}
+
+// RegisterDevice is idempotent per (owner, install). Re-registering reactivates the same device id
+// and replaces the sealed token; an empty token clears the stored one.
+func (s *Store) RegisterDevice(ctx context.Context, ownerID, installID, platform, pushToken string,
+	now time.Time) (DeviceRegistration, error) {
+	installID = strings.TrimSpace(installID)
+	platform = strings.ToUpper(strings.TrimSpace(platform))
+	pushToken = strings.TrimSpace(pushToken)
+	if len(installID) == 0 || len(installID) > 128 || platform != "ANDROID" ||
+		len(pushToken) > 4096 {
+		return DeviceRegistration{}, ErrInvalidDevice
+	}
+	var ciphertext, iv, tag any
+	var keyVersion any
+	if pushToken != "" {
+		sealed, err := crypto.Seal([]byte(pushToken), s.DataKey, s.KeyVersion, ownerID, "push_token")
+		if err != nil {
+			return DeviceRegistration{}, err
+		}
+		ciphertext, iv, tag, keyVersion = sealed.Ciphertext, sealed.IV, sealed.Tag, s.KeyVersion
+	}
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return DeviceRegistration{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := ensureNoDeletionTx(ctx, tx, ownerID); err != nil {
+		return DeviceRegistration{}, err
+	}
+	deviceID := NewID("dev")
+	_, err = tx.ExecContext(ctx, `INSERT INTO device_registrations
+		(id, owner_id, install_id, platform, push_token_ciphertext, push_token_iv,
+		 push_token_tag, push_token_key_version, active_at, revoked_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
+		ON CONFLICT(owner_id, install_id) DO UPDATE SET
+			platform = excluded.platform,
+			push_token_ciphertext = excluded.push_token_ciphertext,
+			push_token_iv = excluded.push_token_iv,
+			push_token_tag = excluded.push_token_tag,
+			push_token_key_version = excluded.push_token_key_version,
+			active_at = excluded.active_at,
+			revoked_at = NULL`,
+		deviceID, ownerID, installID, platform, ciphertext, iv, tag, keyVersion, nowString(now))
+	if err != nil {
+		return DeviceRegistration{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return DeviceRegistration{}, err
+	}
+	return s.getDeviceByInstall(ctx, ownerID, installID)
+}
+
+func (s *Store) ListDevices(ctx context.Context, ownerID string) ([]DeviceRegistration, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT id, owner_id, install_id, platform,
+		push_token_ciphertext IS NOT NULL, active_at, revoked_at
+		FROM device_registrations WHERE owner_id = ?
+		ORDER BY active_at DESC, id`, ownerID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	devices := []DeviceRegistration{}
+	for rows.Next() {
+		device, err := scanDevice(rows)
+		if err != nil {
+			return nil, err
+		}
+		devices = append(devices, device)
+	}
+	return devices, rows.Err()
+}
+
+func (s *Store) RevokeDevice(ctx context.Context, ownerID, deviceID string, now time.Time) error {
+	if err := s.ensureNoDeletion(ctx, ownerID); err != nil {
+		return err
+	}
+	result, err := s.DB.ExecContext(ctx, `UPDATE device_registrations SET revoked_at = ?
+		WHERE owner_id = ? AND id = ? AND revoked_at IS NULL`,
+		nowString(now), ownerID, deviceID)
+	if err != nil {
+		return err
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if affected != 1 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (s *Store) getDeviceByInstall(ctx context.Context, ownerID, installID string) (DeviceRegistration, error) {
+	row := s.DB.QueryRowContext(ctx, `SELECT id, owner_id, install_id, platform,
+		push_token_ciphertext IS NOT NULL, active_at, revoked_at
+		FROM device_registrations WHERE owner_id = ? AND install_id = ?`, ownerID, installID)
+	device, err := scanDevice(row)
+	if errors.Is(err, sql.ErrNoRows) {
+		return DeviceRegistration{}, ErrNotFound
+	}
+	return device, err
+}
+
+func scanDevice(row rowScanner) (DeviceRegistration, error) {
+	var device DeviceRegistration
+	var hasToken int
+	var active string
+	var revoked sql.NullString
+	if err := row.Scan(&device.ID, &device.OwnerID, &device.InstallID, &device.Platform,
+		&hasToken, &active, &revoked); err != nil {
+		return DeviceRegistration{}, err
+	}
+	device.HasPushToken = hasToken == 1
+	device.ActiveAt = parseTime(active)
+	if revoked.Valid {
+		when := parseTime(revoked.String)
+		device.RevokedAt = &when
+	}
+	return device, nil
+}
+
+// NotifyImported is the Gmail delta seam. Backfill and recovery never call it, so an event can only
+// describe transactions that became new during a committed delta batch. The event key is derived
+// from the sorted transaction ids, making a retried notification idempotent. Preferences are read
+// in the same transaction: a disabled owner receives no event at all.
+func (s *Store) NotifyImported(ctx context.Context, ownerID string, transactionIDs []string) error {
+	ids := uniqueSortedIDs(transactionIDs)
+	if len(ids) == 0 {
+		return nil
+	}
+	if len(ids) > 200 {
+		return fmt.Errorf("too many transactions in one notification")
+	}
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	var enabled int
+	if err := tx.QueryRowContext(ctx, `SELECT enabled FROM notification_preferences
+		WHERE owner_id = ?`, ownerID).Scan(&enabled); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil // default off
+		}
+		return err
+	}
+	if enabled != 1 {
+		return nil
+	}
+	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",")
+	args := make([]any, 0, len(ids)+1)
+	args = append(args, ownerID)
+	for _, id := range ids {
+		args = append(args, id)
+	}
+	var owned int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM transactions
+		WHERE owner_id = ? AND deleted_at IS NULL AND id IN (`+placeholders+`)`, args...).Scan(&owned); err != nil {
+		return err
+	}
+	if owned != len(ids) {
+		return ErrCrossOwner
+	}
+	sum := sha256.Sum256([]byte(strings.Join(ids, "\x00")))
+	eventKey := "delta:" + hex.EncodeToString(sum[:])
+	eventID := NewID("ntf")
+	result, err := tx.ExecContext(ctx, `INSERT INTO notification_events
+		(id, owner_id, event_key, origin, tx_count, state, committed_at, created_at)
+		VALUES (?, ?, ?, 'DELTA', ?, 'PENDING', ?, ?)
+		ON CONFLICT(owner_id, event_key) DO NOTHING`,
+		eventID, ownerID, eventKey, len(ids), nowString(s.clock()), nowString(s.clock()))
+	if err != nil {
+		return err
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if affected != 1 {
+		return nil // an earlier committed attempt already built this event
+	}
+	for _, id := range ids {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO notification_event_transactions
+			(owner_id, event_id, tx_id) VALUES (?, ?, ?)`, ownerID, eventID, id); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO notification_deliveries
+		(owner_id, event_id, device_id, state)
+		SELECT owner_id, ?, id, 'PENDING' FROM device_registrations
+		WHERE owner_id = ? AND revoked_at IS NULL AND push_token_ciphertext IS NOT NULL`,
+		eventID, ownerID); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func uniqueSortedIDs(values []string) []string {
+	seen := make(map[string]bool, len(values))
+	out := make([]string, 0, len(values))
+	for _, value := range values {
+		value = strings.TrimSpace(value)
+		if value == "" || seen[value] {
+			continue
+		}
+		seen[value] = true
+		out = append(out, value)
+	}
+	sort.Strings(out)
+	return out
+}

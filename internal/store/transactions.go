@@ -32,6 +32,8 @@ type Transaction struct {
 	CategoryKind            string
 	Direction               string
 	Source                  string
+	BankID                  string
+	MethodCode              string
 	AmountMinor             int64
 	Currency                string
 	EventAt                 time.Time
@@ -58,6 +60,8 @@ type TransactionInput struct {
 	CategoryID         string
 	Direction          string
 	Source             string
+	BankID             string
+	MethodCode         string
 	AmountMinor        int64
 	Currency           string
 	EventAt            time.Time
@@ -75,6 +79,8 @@ type TransactionInput struct {
 
 type TransactionPatch struct {
 	CategoryID    *string
+	BankID        *string
+	MethodCode    *string
 	Description   *string
 	MerchantLabel *string
 	// ExpectedFingerprint is the client's compare-and-swap proof for a merchant-label repair: it
@@ -112,6 +118,19 @@ func (s *Store) CreateTransaction(ctx context.Context, ownerID string, input Tra
 	}
 	if input.Source != "MANUAL" && input.Source != "EMAIL" {
 		return Transaction{}, fmt.Errorf("invalid source")
+	}
+	input.BankID = strings.TrimSpace(input.BankID)
+	input.MethodCode = strings.TrimSpace(input.MethodCode)
+	if err := ValidateTransactionMethodCode(input.MethodCode); err != nil {
+		return Transaction{}, err
+	}
+	if input.Source == "MANUAL" && input.BankID == "" {
+		return Transaction{}, ErrManualBankRequired
+	}
+	if input.BankID != "" {
+		if err := s.ensureActiveOwnerBank(ctx, ownerID, input.BankID); err != nil {
+			return Transaction{}, err
+		}
 	}
 	if input.CategoryOrigin == "" {
 		input.CategoryOrigin = "USER"
@@ -155,12 +174,14 @@ func (s *Store) CreateTransaction(ctx context.Context, ownerID string, input Tra
 		return Transaction{}, err
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO transactions
-		(id, owner_id, category_id, direction, source, amount_minor, currency, event_at_ms,
+		(id, owner_id, category_id, direction, source, bank_id, method_code,
+		 amount_minor, currency, event_at_ms,
 		 month_id, fingerprint, parser_version, parser_confidence, category_origin,
 		 sensitive_ciphertext, sensitive_iv, sensitive_tag, key_version,
 		 is_internal_transfer, linked_refund_of, revision, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
 		id, ownerID, nullableString(input.CategoryID), input.Direction, input.Source,
+		nullableString(input.BankID), nullableString(input.MethodCode),
 		input.AmountMinor, input.Currency, input.EventAt.UnixMilli(), monthIDFor(input.EventAt),
 		fingerprint, nullString(input.ParserVersion), input.ParserConfidence, input.CategoryOrigin,
 		sealed.Ciphertext, sealed.IV, sealed.Tag, s.KeyVersion, boolInt(input.IsInternalTransfer),
@@ -169,7 +190,7 @@ func (s *Store) CreateTransaction(ctx context.Context, ownerID string, input Tra
 		if isUnique(err.Error()) {
 			return Transaction{}, ErrConflict
 		}
-		return Transaction{}, err
+		return Transaction{}, mapTransactionConstraintError(err)
 	}
 	if err := bumpMonthRevision(ctx, tx, ownerID, monthIDFor(input.EventAt), now); err != nil {
 		return Transaction{}, err
@@ -193,7 +214,7 @@ type TransactionPage struct {
 // scanned row, so a caller can continue a long search instead of silently losing matches.
 const searchScanWindow = 2000
 
-func (s *Store) ListTransactions(ctx context.Context, ownerID, monthID, categoryID, direction, source, q string, limit int, cursor string) (TransactionPage, error) {
+func (s *Store) ListTransactions(ctx context.Context, ownerID, monthID, categoryID, direction, source, bankID, q string, limit int, cursor string) (TransactionPage, error) {
 	if limit <= 0 {
 		limit = 50
 	}
@@ -212,10 +233,11 @@ func (s *Store) ListTransactions(ctx context.Context, ownerID, monthID, category
 		return TransactionPage{}, err
 	}
 	start = window.ClampMonthStart(start)
-	scope := cursorScope(ownerID, monthID, categoryID, direction, source, q)
+	scope := cursorScope(ownerID, monthID, categoryID, direction, source, bankID, q)
 	args := []any{ownerID, start.UnixMilli(), end.UnixMilli()}
 	sqlText := `SELECT t.id, t.owner_id, COALESCE(t.category_id, ''), COALESCE(c.code, ''),
-		COALESCE(c.kind, 'UNCATEGORIZED'), t.direction, t.source, t.amount_minor, t.currency,
+		COALESCE(c.kind, 'UNCATEGORIZED'), t.direction, t.source, COALESCE(t.bank_id, ''),
+		COALESCE(t.method_code, ''), t.amount_minor, t.currency,
 		t.event_at_ms, t.month_id, t.fingerprint, COALESCE(t.parser_version, ''),
 		COALESCE(t.parser_confidence, 0), t.category_origin, COALESCE(t.classifier_origin,''),
 		COALESCE(t.category_confidence,0), COALESCE(t.category_rule_version,''),
@@ -237,6 +259,10 @@ func (s *Store) ListTransactions(ctx context.Context, ownerID, monthID, category
 	if source != "" {
 		sqlText += " AND t.source = ?"
 		args = append(args, source)
+	}
+	if bankID != "" {
+		sqlText += " AND t.bank_id = ?"
+		args = append(args, bankID)
 	}
 	if cursor != "" {
 		ms, id, cursorScopeValue, err := decodeCursor(cursor)
@@ -309,6 +335,7 @@ func (s *Store) ListTransactions(ctx context.Context, ownerID, monthID, category
 func (s *Store) GetTransaction(ctx context.Context, ownerID, id string) (Transaction, error) {
 	row := s.DB.QueryRowContext(ctx, `SELECT t.id, t.owner_id, COALESCE(t.category_id, ''),
 		COALESCE(c.code, ''), COALESCE(c.kind, 'UNCATEGORIZED'), t.direction, t.source,
+		COALESCE(t.bank_id, ''), COALESCE(t.method_code, ''),
 		t.amount_minor, t.currency, t.event_at_ms, t.month_id, t.fingerprint,
 		COALESCE(t.parser_version, ''), COALESCE(t.parser_confidence, 0), t.category_origin,
 		COALESCE(t.classifier_origin,''), COALESCE(t.category_confidence,0),
@@ -384,6 +411,29 @@ func (s *Store) UpdateTransaction(ctx context.Context, ownerID, id string, patch
 	if patch.LinkedRefundOf != nil {
 		linked = *patch.LinkedRefundOf
 	}
+	bankID := current.BankID
+	if patch.BankID != nil {
+		bankID = strings.TrimSpace(*patch.BankID)
+		if bankID != "" && bankID != current.BankID {
+			if current.Source == "MANUAL" {
+				if err := s.ensureActiveOwnerBank(ctx, ownerID, bankID); err != nil {
+					return Transaction{}, err
+				}
+			} else if err := s.ensureOwnerBank(ctx, ownerID, bankID); err != nil {
+				return Transaction{}, err
+			}
+		}
+	}
+	if current.Source == "MANUAL" && bankID == "" {
+		return Transaction{}, ErrManualBankRequired
+	}
+	methodCode := current.MethodCode
+	if patch.MethodCode != nil {
+		methodCode = strings.TrimSpace(*patch.MethodCode)
+	}
+	if err := ValidateTransactionMethodCode(methodCode); err != nil {
+		return Transaction{}, err
+	}
 	if err := validateAttributes(sensitive.Attributes); err != nil {
 		return Transaction{}, err
 	}
@@ -426,6 +476,7 @@ func (s *Store) UpdateTransaction(ctx context.Context, ownerID, id string, patch
 			category_taxonomy_version = CASE WHEN ? THEN NULL ELSE category_taxonomy_version END,
 			sensitive_ciphertext = ?, sensitive_iv = ?, sensitive_tag = ?,
 			key_version = ?, is_internal_transfer = ?, linked_refund_of = ?,
+			bank_id = ?, method_code = ?,
 			fingerprint = ?,
 			source_ref_ciphertext = ?, source_ref_iv = ?, source_ref_tag = ?,
 			source_ref_key_version = ?, source_ref_hash = ?,
@@ -434,7 +485,8 @@ func (s *Store) UpdateTransaction(ctx context.Context, ownerID, id string, patch
 			nullableString(categoryID), boolInt(categoryChanged), boolInt(categoryChanged),
 			boolInt(categoryChanged), boolInt(categoryChanged), boolInt(categoryChanged),
 			sealed.Ciphertext, sealed.IV, sealed.Tag, s.KeyVersion,
-			boolInt(internal), nullableString(linked), fingerprint,
+			boolInt(internal), nullableString(linked), nullableString(bankID),
+			nullableString(methodCode), fingerprint,
 			refCipher, refIV, refTag, refVersion, refHash,
 			nowString(now), ownerID, id, patch.Revision, current.Fingerprint)
 	} else {
@@ -447,20 +499,22 @@ func (s *Store) UpdateTransaction(ctx context.Context, ownerID, id string, patch
 			category_taxonomy_version = CASE WHEN ? THEN NULL ELSE category_taxonomy_version END,
 			sensitive_ciphertext = ?, sensitive_iv = ?, sensitive_tag = ?,
 			key_version = ?, is_internal_transfer = ?, linked_refund_of = ?,
+			bank_id = ?, method_code = ?,
 			fingerprint = ?,
 			revision = revision + 1, updated_at = ?
 			WHERE owner_id = ? AND id = ? AND revision = ? AND fingerprint = ? AND deleted_at IS NULL`,
 			nullableString(categoryID), boolInt(categoryChanged), boolInt(categoryChanged),
 			boolInt(categoryChanged), boolInt(categoryChanged), boolInt(categoryChanged),
 			sealed.Ciphertext, sealed.IV, sealed.Tag, s.KeyVersion,
-			boolInt(internal), nullableString(linked), fingerprint,
+			boolInt(internal), nullableString(linked), nullableString(bankID),
+			nullableString(methodCode), fingerprint,
 			nowString(now), ownerID, id, patch.Revision, current.Fingerprint)
 	}
 	if err != nil {
 		if isUnique(err.Error()) {
 			return Transaction{}, ErrConflict
 		}
-		return Transaction{}, err
+		return Transaction{}, mapTransactionConstraintError(err)
 	}
 	changed, _ := result.RowsAffected()
 	if changed != 1 {
@@ -644,7 +698,8 @@ func scanTransaction(ctx context.Context, scanner rowScanner, s *Store, ownerID 
 	var eventAtMs int64
 	var created, updated string
 	if err := scanner.Scan(&t.ID, &t.OwnerID, &categoryID, &categoryCode, &categoryKind,
-		&t.Direction, &t.Source, &t.AmountMinor, &t.Currency, &eventAtMs, &t.MonthID,
+		&t.Direction, &t.Source, &t.BankID, &t.MethodCode, &t.AmountMinor, &t.Currency,
+		&eventAtMs, &t.MonthID,
 		&t.Fingerprint, &parserVersion, &confidence, &t.CategoryOrigin, &classifierOrigin,
 		&categoryConfidence, &ruleVersion, &categoryReason, &taxonomyVersion, &ciphertext, &iv, &tag,
 		&keyVersion, &internal, &linked, &t.Revision, &created, &updated); err != nil {
@@ -683,9 +738,14 @@ func transactionMatches(t Transaction, q string) bool {
 // cursorScope binds a cursor to the exact query that produced it: owner, month and every filter
 // that changes the result set. The q text is hashed, not embedded, so a cursor never echoes a
 // private search term.
-func cursorScope(ownerID, monthID, categoryID, direction, source, q string) string {
-	sum := sha256.Sum256([]byte(strings.Join([]string{ownerID, monthID, categoryID,
-		direction, source, strings.ToLower(strings.TrimSpace(q))}, "\x00")))
+func cursorScope(ownerID, monthID, categoryID, direction, source, bankID, q string) string {
+	parts := []string{ownerID, monthID, categoryID, direction, source}
+	// Omitting the bank keeps cursors issued before the bank dimension valid.
+	if bankID != "" {
+		parts = append(parts, bankID)
+	}
+	parts = append(parts, strings.ToLower(strings.TrimSpace(q)))
+	sum := sha256.Sum256([]byte(strings.Join(parts, "\x00")))
 	return hex.EncodeToString(sum[:8])
 }
 
@@ -719,8 +779,27 @@ func nullableString(value string) any {
 	return value
 }
 
+// mapTransactionConstraintError translates the stable trigger messages into typed store errors, so
+// a defensive database guard still reaches the API as a 400 rather than a 500.
+func mapTransactionConstraintError(err error) error {
+	if err == nil {
+		return nil
+	}
+	message := err.Error()
+	switch {
+	case strings.Contains(message, "transaction_bank_owner_mismatch"):
+		return ErrInvalidBankSelection
+	case strings.Contains(message, "manual_bank_required"):
+		return ErrManualBankRequired
+	case strings.Contains(message, "invalid_method_code"):
+		return ErrInvalidMethodCode
+	}
+	return err
+}
+
 const transactionSelect = `SELECT t.id, t.owner_id, COALESCE(t.category_id, ''),
 	COALESCE(c.code, ''), COALESCE(c.kind, 'UNCATEGORIZED'), t.direction, t.source,
+	COALESCE(t.bank_id, ''), COALESCE(t.method_code, ''),
 	t.amount_minor, t.currency, t.event_at_ms, t.month_id, t.fingerprint,
 	COALESCE(t.parser_version, ''), COALESCE(t.parser_confidence, 0), t.category_origin,
 	COALESCE(t.classifier_origin,''), COALESCE(t.category_confidence,0),
@@ -742,7 +821,8 @@ func scanTransactionWithDeleted(ctx context.Context, scanner rowScanner, s *Stor
 	var eventAtMs int64
 	var created, updated string
 	if err := scanner.Scan(&t.ID, &t.OwnerID, &categoryID, &categoryCode, &categoryKind,
-		&t.Direction, &t.Source, &t.AmountMinor, &t.Currency, &eventAtMs, &t.MonthID,
+		&t.Direction, &t.Source, &t.BankID, &t.MethodCode, &t.AmountMinor, &t.Currency,
+		&eventAtMs, &t.MonthID,
 		&t.Fingerprint, &parserVersion, &confidence, &t.CategoryOrigin, &classifierOrigin,
 		&categoryConfidence, &ruleVersion, &categoryReason, &taxonomyVersion, &ciphertext, &iv, &tag,
 		&keyVersion, &internal, &linked, &t.Revision, &created, &updated, &deleted); err != nil {
