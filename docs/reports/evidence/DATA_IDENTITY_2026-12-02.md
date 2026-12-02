@@ -8,6 +8,7 @@
 **Commit katalog:** `9bf14f3` (`chore(onboarding): pin active bank catalog count at 34`)
 **Commit kompatibilitas akhir:** `03c2c1d` (`fix(onboarding): keep summary upsert and legacy HTTP suite compatible`)
 **Commit test skema tambahan:** `a929185` (`test(onboarding): cover legacy session scope, XOR check, and inactive catalog`)
+**Commit guard penghapusan bank:** `9b702e9` (`fix(onboarding): block bank writes during deletion and prove legacy session scope`)
 **Lingkup:** migrasi `023`–`029`, store bank/onboarding, scope sesi, route gate, katalog bank, dan test.
 
 Tidak ada secret, token, alamat email nyata, atau nilai transaksi produksi di dokumen ini. Semua
@@ -26,7 +27,7 @@ pengenal di fixture bersifat sintetis (`@example.test`).
 
 ## Verifikasi yang dijalankan
 
-Semua perintah dijalankan dari worktree `fm-data` pada tip kode `a929185` (sebelum commit dokumen
+Semua perintah dijalankan dari worktree `fm-data` pada tip kode `9b702e9` (sebelum commit dokumen
 ini).
 
 | Perintah | Hasil |
