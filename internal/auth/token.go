@@ -15,13 +15,22 @@ import (
 var ErrInvalidToken = errors.New("invalid access token")
 
 // Claims is the PAM access-token claim set. sid references auth_sessions.id, ver compares
-// users.auth_version so a role/status change invalidates outstanding tokens.
+// users.auth_version so a role/status change invalidates outstanding tokens. scope mirrors the
+// session row: onboarding tokens cannot reach finance routes until the session is upgraded.
 type Claims struct {
-	Role string `json:"role"`
-	Ver  int    `json:"ver"`
-	SID  string `json:"sid"`
+	Role  string `json:"role"`
+	Ver   int    `json:"ver"`
+	SID   string `json:"sid"`
+	Scope string `json:"scope"`
 	jwt.RegisteredClaims
 }
+
+const (
+	ScopeOnboarding = "onboarding"
+	ScopeFull       = "full"
+)
+
+func ValidScope(scope string) bool { return scope == ScopeOnboarding || scope == ScopeFull }
 
 type Issuer struct {
 	secret   []byte
@@ -35,12 +44,16 @@ func NewIssuer(secret []byte, issuer, audience string, ttl time.Duration) *Issue
 }
 
 // Issue creates a signed HS256 access token.
-func (i *Issuer) Issue(ownerID, role string, version int, sessionID string, now time.Time) (string, time.Time, error) {
+func (i *Issuer) Issue(ownerID, role string, version int, sessionID, scope string, now time.Time) (string, time.Time, error) {
+	if !ValidScope(scope) {
+		return "", time.Time{}, fmt.Errorf("invalid token scope")
+	}
 	expires := now.Add(i.ttl)
 	claims := Claims{
-		Role: role,
-		Ver:  version,
-		SID:  sessionID,
+		Role:  role,
+		Ver:   version,
+		SID:   sessionID,
+		Scope: scope,
 		RegisteredClaims: jwt.RegisteredClaims{
 			Issuer:    i.issuer,
 			Audience:  jwt.ClaimStrings{i.audience},
@@ -80,7 +93,7 @@ func (i *Issuer) Parse(raw string, now time.Time) (*Claims, error) {
 	if err != nil || !token.Valid {
 		return nil, ErrInvalidToken
 	}
-	if claims.Subject == "" || claims.SID == "" || claims.Role == "" {
+	if claims.Subject == "" || claims.SID == "" || claims.Role == "" || !ValidScope(claims.Scope) {
 		return nil, ErrInvalidToken
 	}
 	return claims, nil

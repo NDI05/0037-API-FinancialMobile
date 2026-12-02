@@ -31,6 +31,11 @@ type sessionResponse struct {
 	RefreshExpiresAt time.Time `json:"refreshExpiresAt"`
 	DisplayName      string    `json:"displayName"`
 	User             userJSON  `json:"user"`
+	// Registration state is additive. Existing clients keep the fields above unchanged.
+	RegistrationRequired    bool       `json:"registrationRequired"`
+	RegistrationCompletedAt *time.Time `json:"registrationCompletedAt"`
+	SessionScope            string     `json:"sessionScope"`
+	Banks                   []bankJSON `json:"banks"`
 	// GoogleLinked is additive and only present on SSO responses (password login keeps its shape).
 	GoogleLinked *bool `json:"googleLinked,omitempty"`
 }
@@ -134,9 +139,19 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_ = s.Store.ClearLoginFailures(r.Context(), key)
+	// Password accounts keep their legacy normal-login behavior. An account that predates
+	// onboarding (or was backfilled with NULL because it has a Google link) is completed here
+	// rather than being forced through a bank step it never had.
+	if account.RegistrationCompletedAt == nil {
+		if err := s.Store.MarkRegistrationCompleted(r.Context(), account.OwnerID, now); err != nil {
+			s.databaseOrInternal(w, r, err)
+			return
+		}
+		account.RegistrationCompletedAt = &now
+	}
 	_ = s.Store.TouchAccount(r.Context(), account.OwnerID, now)
 
-	response, err := s.issueSession(r, account, now)
+	response, err := s.issueSession(r, account, auth.ScopeFull, now)
 	if err != nil {
 		s.databaseOrInternal(w, r, err)
 		return
@@ -144,9 +159,11 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, response)
 }
 
-func (s *Server) issueSession(r *http.Request, account store.Account, now time.Time) (sessionResponse, error) {
+func (s *Server) issueSession(r *http.Request, account store.Account, scope string,
+	now time.Time) (sessionResponse, error) {
 	family := store.NewID("fam")
-	sessionID, err := s.Store.CreateAuthSession(r.Context(), account.OwnerID, family, now, s.Config.JWT.RefreshTTL)
+	sessionID, err := s.Store.CreateAuthSession(r.Context(), account.OwnerID, family, scope, now,
+		s.Config.JWT.RefreshTTL)
 	if err != nil {
 		return sessionResponse{}, err
 	}
@@ -159,7 +176,11 @@ func (s *Server) issueSession(r *http.Request, account store.Account, now time.T
 		return sessionResponse{}, err
 	}
 	access, accessExpiry, err := s.Issuer.Issue(account.OwnerID, account.Role,
-		account.AuthVersion, sessionID, now)
+		account.AuthVersion, sessionID, scope, now)
+	if err != nil {
+		return sessionResponse{}, err
+	}
+	banks, err := s.Store.ListUserBanks(r.Context(), account.OwnerID, false)
 	if err != nil {
 		return sessionResponse{}, err
 	}
@@ -169,6 +190,10 @@ func (s *Server) issueSession(r *http.Request, account store.Account, now time.T
 		DisplayName: account.DisplayName,
 		User: userJSON{ID: account.OwnerID, OwnerID: account.OwnerID, Email: account.Email,
 			DisplayName: account.DisplayName, Role: account.Role},
+		RegistrationRequired:    scope == auth.ScopeOnboarding,
+		RegistrationCompletedAt: account.RegistrationCompletedAt,
+		SessionScope:            scope,
+		Banks:                   userBanksJSON(banks),
 	}, nil
 }
 
@@ -220,7 +245,7 @@ func (s *Server) refresh(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	access, accessExpiry, err := s.Issuer.Issue(record.OwnerID, record.Role, record.AuthVersion,
-		record.SessionID, now)
+		record.SessionID, record.SessionScope, now)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal_error", "Unexpected error", correlationOf(r))
 		return
@@ -228,6 +253,7 @@ func (s *Server) refresh(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"accessToken": access, "accessExpiresAt": accessExpiry, "expiresAt": accessExpiry,
 		"refreshToken": replacement, "refreshExpiresAt": now.Add(s.Config.JWT.RefreshTTL),
+		"sessionScope": record.SessionScope,
 	})
 }
 
@@ -274,10 +300,19 @@ func (s *Server) me(w http.ResponseWriter, r *http.Request) {
 		s.databaseOrInternal(w, r, err)
 		return
 	}
+	status, err := s.Store.OnboardingStatus(r.Context(), info.OwnerID)
+	if err != nil {
+		s.databaseOrInternal(w, r, err)
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"displayName": nullString(user.DisplayName), "role": user.Role,
 		"consents": items, "status": latest, "lastSummaryAt": nil, "lastAnalysisAt": nil,
 		"deletionInProgress": false, "googleLinked": googleLinked,
+		"registrationRequired":    status.RegistrationRequired,
+		"registrationCompletedAt": status.CompletedAt,
+		"sessionScope":            info.Scope,
+		"bankCount":               len(status.Banks),
 	})
 }
 

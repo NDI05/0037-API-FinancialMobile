@@ -23,16 +23,20 @@ type Account struct {
 	AuthVersion  int
 	Revision     int
 	CreatedAt    time.Time
+	// RegistrationCompletedAt is nil until onboarding has saved at least one bank. Password
+	// accounts are complete from creation; Google-provisioned accounts start incomplete.
+	RegistrationCompletedAt *time.Time
 }
 
 type User struct {
-	OwnerID     string
-	Email       string
-	DisplayName string
-	Role        string
-	Status      string
-	AuthVersion int
-	Revision    int
+	OwnerID                 string
+	Email                   string
+	DisplayName             string
+	Role                    string
+	Status                  string
+	AuthVersion             int
+	Revision                int
+	RegistrationCompletedAt *time.Time
 }
 
 type PasswordDigest struct {
@@ -70,7 +74,7 @@ func (s *Store) CreateAccount(ctx context.Context, email, displayName string, di
 		return Account{}, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	if _, err := s.insertAccountTx(ctx, tx, email, displayName, digest, "USER", now); err != nil {
+	if _, err := s.insertAccountTx(ctx, tx, email, displayName, digest, "USER", now, &now); err != nil {
 		return Account{}, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -81,16 +85,22 @@ func (s *Store) CreateAccount(ctx context.Context, email, displayName string, di
 
 // insertAccountTx inserts the account, its 11 built-in categories and the per-account fingerprint
 // key. The caller owns the transaction so admin invitation acceptance can mark the invitation in
-// the same atomic step.
+// the same atomic step. registrationCompletedAt is nil for Google onboarding accounts; password
+// and admin-created accounts pass their creation time so legacy login behavior is unchanged.
 func (s *Store) insertAccountTx(ctx context.Context, tx *sql.Tx, email, displayName string,
-	digest PasswordDigest, role string, now time.Time) (string, error) {
+	digest PasswordDigest, role string, now time.Time,
+	registrationCompletedAt *time.Time) (string, error) {
 	ownerID := OwnerIDForEmail(email)
+	var completed any
+	if registrationCompletedAt != nil {
+		completed = nowString(*registrationCompletedAt)
+	}
 	_, err := tx.ExecContext(ctx, `INSERT INTO users
 		(owner_id, email, display_name, salt, password_hash, kdf, created_at, last_seen_at,
-		 role, status, auth_version, revision, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'ACTIVE', 0, 0, ?)`,
+		 role, status, auth_version, revision, updated_at, registration_completed_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'ACTIVE', 0, 0, ?, ?)`,
 		ownerID, NormalizeEmail(email), nullString(displayName), digest.Salt, digest.Hash,
-		digest.KDF, nowString(now), nowString(now), role, nowString(now))
+		digest.KDF, nowString(now), nowString(now), role, nowString(now), completed)
 	if err != nil {
 		if isUnique(err.Error()) {
 			return "", ErrEmailExists
@@ -134,7 +144,7 @@ func (s *Store) insertAccountTx(ctx context.Context, tx *sql.Tx, email, displayN
 // and the transactional Google SSO reads byte-identical so an account looks the same regardless of
 // which path loaded it.
 const accountSelectColumns = `owner_id, email, display_name, salt, password_hash, kdf,
-	role, status, auth_version, revision, created_at`
+	role, status, auth_version, revision, created_at, registration_completed_at`
 
 func (s *Store) FindAccountByEmail(ctx context.Context, email string) (Account, error) {
 	row := s.DB.QueryRowContext(ctx, `SELECT `+accountSelectColumns+`
@@ -152,11 +162,11 @@ func (s *Store) FindAccountByOwner(ctx context.Context, ownerID string) (Account
 
 func (s *Store) GetUser(ctx context.Context, ownerID string) (User, error) {
 	row := s.DB.QueryRowContext(ctx, `SELECT owner_id, email, display_name, role, status,
-		auth_version, revision FROM users WHERE owner_id = ?`, ownerID)
+		auth_version, revision, registration_completed_at FROM users WHERE owner_id = ?`, ownerID)
 	var user User
-	var display sql.NullString
+	var display, completed sql.NullString
 	err := row.Scan(&user.OwnerID, &user.Email, &display, &user.Role, &user.Status,
-		&user.AuthVersion, &user.Revision)
+		&user.AuthVersion, &user.Revision, &completed)
 	if errors.Is(err, sql.ErrNoRows) {
 		return User{}, ErrNotFound
 	}
@@ -164,6 +174,10 @@ func (s *Store) GetUser(ctx context.Context, ownerID string) (User, error) {
 		return User{}, err
 	}
 	user.DisplayName = display.String
+	if completed.Valid {
+		t := parseTime(completed.String)
+		user.RegistrationCompletedAt = &t
+	}
 	return user, nil
 }
 
@@ -194,11 +208,11 @@ func (s *Store) FingerprintKey(ctx context.Context, ownerID string) ([]byte, int
 
 func scanAccount(row *sql.Row) (Account, error) {
 	var account Account
-	var display sql.NullString
+	var display, completed sql.NullString
 	var createdAt string
 	err := row.Scan(&account.OwnerID, &account.Email, &display, &account.Salt,
 		&account.PasswordHash, &account.KDF, &account.Role, &account.Status,
-		&account.AuthVersion, &account.Revision, &createdAt)
+		&account.AuthVersion, &account.Revision, &createdAt, &completed)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Account{}, ErrNotFound
 	}
@@ -207,6 +221,10 @@ func scanAccount(row *sql.Row) (Account, error) {
 	}
 	account.DisplayName = display.String
 	account.CreatedAt = parseTime(createdAt)
+	if completed.Valid {
+		t := parseTime(completed.String)
+		account.RegistrationCompletedAt = &t
+	}
 	return account, nil
 }
 

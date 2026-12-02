@@ -62,7 +62,7 @@ func setupRetentionFixture(t *testing.T) retentionFixture {
 			(id, owner_id, direction, source, amount_minor, currency, event_at_ms, month_id,
 			 fingerprint, category_origin, sensitive_ciphertext, sensitive_iv, sensitive_tag,
 			 key_version, created_at, updated_at)
-			VALUES (?, ?, 'DEBIT', 'MANUAL', 1000, 'IDR', ?, ?, ?, 'USER', x'01', x'02', x'03',
+			VALUES (?, ?, 'DEBIT', 'EMAIL', 1000, 'IDR', ?, ?, ?, 'IMPORTED', x'01', x'02', x'03',
 			        1, ?, ?)`,
 			id, owner, eventAt.UnixMilli(), monthIDFor(eventAt), fingerprint,
 			nowString(now), nowString(now))

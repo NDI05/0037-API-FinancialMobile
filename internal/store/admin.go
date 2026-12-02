@@ -161,7 +161,7 @@ func (s *Store) CreateAccountFromInvitation(ctx context.Context, token, email, d
 	if !now.Before(invitation.ExpiresAt) {
 		return Account{}, ErrInvitationExpired
 	}
-	ownerID, err := s.insertAccountTx(ctx, tx, email, displayName, digest, invitation.Role, now)
+	ownerID, err := s.insertAccountTx(ctx, tx, email, displayName, digest, invitation.Role, now, &now)
 	if err != nil {
 		return Account{}, err
 	}
