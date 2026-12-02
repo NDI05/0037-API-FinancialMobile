@@ -238,6 +238,13 @@ func AttemptKey(email, remoteAddress string) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// AttemptKeyForClass throttles a flow that has no email/identity yet, such as failed Google
+// token validation. It still keys on the documented address class, never on a raw address.
+func AttemptKeyForClass(class, remoteAddress string) string {
+	sum := sha256.Sum256([]byte(class + "|" + AddressClass(remoteAddress)))
+	return hex.EncodeToString(sum[:])
+}
+
 func (s *Store) LoginFailureCount(ctx context.Context, key string, now time.Time) (int, error) {
 	count, _, err := s.loginFailureState(ctx, key, now)
 	return count, err

@@ -75,6 +75,20 @@ func (s *Server) googleLogin(w http.ResponseWriter, r *http.Request) {
 	if s.googleSSODisabled(w, r) {
 		return
 	}
+	now := s.Now()
+	// FR-53: failed token validation is throttled by client address class, not by identity, so the
+	// same 401/429 response cannot reveal whether an owner exists.
+	attemptKey := store.AttemptKeyForClass("google-login", clientAddress(r))
+	failures, err := s.Store.LoginFailureCount(r.Context(), attemptKey, now)
+	if err != nil {
+		s.databaseOrInternal(w, r, err)
+		return
+	}
+	if failures >= store.LoginMaxFailures {
+		writeError(w, http.StatusTooManyRequests, "rate_limited",
+			"Too many failed sign-in attempts. Try again in a few minutes.", correlationOf(r))
+		return
+	}
 	var body googleTokenRequest
 	if !decodeJSON(w, r, &body) {
 		return
@@ -89,8 +103,9 @@ func (s *Server) googleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	// Consume before verifying so a replay loses even when the first token was invalid, and a
 	// concurrent duplicate can never verify twice.
-	if err := s.Store.ConsumeGoogleNonce(r.Context(), body.Nonce, s.Now()); err != nil {
+	if err := s.Store.ConsumeGoogleNonce(r.Context(), body.Nonce, now); err != nil {
 		if errors.Is(err, store.ErrGoogleNonceInvalid) {
+			_, _ = s.Store.RegisterLoginFailure(r.Context(), attemptKey, now)
 			writeError(w, http.StatusUnauthorized, "google_invalid_token", "Google token is invalid",
 				correlationOf(r))
 			return
@@ -100,11 +115,11 @@ func (s *Server) googleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	claims, err := s.GoogleSSO.Verify(r.Context(), body.IDToken, body.Nonce)
 	if err != nil {
+		_, _ = s.Store.RegisterLoginFailure(r.Context(), attemptKey, now)
 		writeError(w, http.StatusUnauthorized, "google_invalid_token", "Google token is invalid",
 			correlationOf(r))
 		return
 	}
-	now := s.Now()
 	var account store.Account
 	identity, err := s.Store.FindGoogleIdentity(r.Context(), claims.Issuer, claims.Subject)
 	switch {
@@ -172,6 +187,8 @@ func (s *Server) googleLogin(w http.ResponseWriter, r *http.Request) {
 		s.databaseOrInternal(w, r, err)
 		return
 	}
+	// The class bucket is intentionally not cleared by a successful login: otherwise anyone with
+	// one valid Google account could reset the throttle and keep probing invalid tokens.
 	response.GoogleLinked = boolPointer(true)
 	writeJSON(w, http.StatusOK, response)
 }
