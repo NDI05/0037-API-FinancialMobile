@@ -2,7 +2,7 @@
 
 **Tanggal:** 3 Desember 2026 WIB
 **Branch integrasi:** `feat/finance-mobile-v03`
-**HEAD verifikasi:** `0a90719` (setelah merge QA `25537bc` dan tindak lanjut Data `0a90719`)
+**HEAD verifikasi kode:** `0a90719` (merge QA `25537bc` dan tindak lanjut Data `0a90719`); dokumen handoff OpenAPI ditambahkan setelahnya tanpa perubahan runtime.
 **Status:** backend lokal/synthetic **PASS**; gate provider, Android, staging, produksi, merge ke `main`, dan deploy **NOT RUN**.
 
 Laporan ini merangkum integrasi empat lane. Matriks requirement terperinci ada di [`QA_ACCEPTANCE_2026-12-03.md`](QA_ACCEPTANCE_2026-12-03.md); skema ada di [`ERD_DATA_DICTIONARY_V03.md`](../../architecture/ERD_DATA_DICTIONARY_V03.md).
