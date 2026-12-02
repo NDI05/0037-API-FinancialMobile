@@ -95,10 +95,9 @@ func (s Settings) withDefaults() Settings {
 	if s.WatchRenewBefore <= 0 {
 		s.WatchRenewBefore = 24 * time.Hour
 	}
-	if s.QueryFilter == "" {
-		s.QueryFilter = `(subject:"Pembayaran Berhasil" OR subject:"Transaksi Berhasil" OR ` +
-			`subject:"Livin" OR from:livin OR subject:QRIS)`
-	}
+	// QueryFilter is an optional extra narrowing term. It is never the source of truth: every
+	// search also carries the verified active sender domains for the owner's selected banks, and an
+	// empty domain set means no scan at all.
 	if s.AppDeepLink == "" {
 		s.AppDeepLink = "pam://gmail/connected"
 	}
@@ -142,6 +141,14 @@ type CategoryEnqueuer interface {
 	DrainOwner(ctx context.Context, ownerID string) error
 }
 
+// ImportNotifier is the optional post-import seam for newly committed delta transactions. It is
+// intentionally transport-free: this lane does not implement FCM or event persistence. Backfill
+// and history recovery never call it, only a committed delta batch does. Implementations must be
+// idempotent; a notifier error is logged and never rolls back the acknowledged import.
+type ImportNotifier interface {
+	NotifyImported(ctx context.Context, ownerID string, transactionIDs []string) error
+}
+
 type Service struct {
 	Store    *store.Store
 	Provider Provider
@@ -152,6 +159,9 @@ type Service struct {
 	// Categories is wired during startup when automatic categorization is enabled; nil keeps the
 	// Gmail worker import-only.
 	Categories CategoryEnqueuer
+	// Notifier is the optional post-import hook for committed delta batches. Nil keeps the worker
+	// notification-free; backfill and recovery never call it.
+	Notifier ImportNotifier
 }
 
 func NewService(data *store.Store, provider Provider, exchanger TokenExchanger, settings Settings,
@@ -654,6 +664,17 @@ func (s *Service) RunOnce(ctx context.Context) (SyncReport, error) {
 				report.Events += len(events)
 			}
 		}
+		gate, gateErr := s.loadSourceGate(ctx, connection.OwnerID)
+		if gateErr != nil {
+			report.Failures++
+			continue
+		}
+		if !gate.eligible() {
+			// No selected bank has an active import source. Close any queued manual delta so its
+			// status marker does not stay pending, but never call Gmail.
+			s.finishNoEligibleSource(ctx, connection)
+			continue
+		}
 		deltaDue := s.deltaDue(ctx, connection, now)
 		backfillDue := s.backfillPending(ctx, connection, now)
 		if !deltaDue && !backfillDue {
@@ -761,6 +782,24 @@ func (s *Service) finishEvents(ctx context.Context, events []store.GmailPushEven
 		if err := s.Store.FinishGmailPushEvent(ctx, event.ID, state, errorCode, now); err != nil {
 			s.Log.Warn("gmail_push_event_update_failed")
 		}
+	}
+}
+
+// finishNoEligibleSource retires an open delta job and the manual-sync marker when the owner has no
+// verified active source. It records no provider failure and does not create a fake backfill job.
+func (s *Service) finishNoEligibleSource(ctx context.Context, connection store.GmailConnection) {
+	now := s.Now()
+	if job, open, err := s.Store.OpenGmailDeltaJob(ctx, connection.OwnerID); err == nil && open {
+		if err := s.Store.FinishGmailSyncJob(ctx, connection.OwnerID, job.ID, "COMPLETE",
+			"no_eligible_source", now); err != nil {
+			s.Log.Warn("gmail_no_source_finish_failed")
+		}
+	}
+	if err := s.Store.ClearGmailSyncRequest(ctx, connection.OwnerID, now, now); err != nil {
+		s.Log.Warn("gmail_sync_request_clear_failed")
+	}
+	if err := s.Store.UpdateGmailSyncState(ctx, connection.OwnerID, "idle", "", "", now, now); err != nil {
+		s.Log.Warn("gmail_sync_state_failed")
 	}
 }
 
@@ -968,11 +1007,18 @@ func rollingMonths(now time.Time, count int) []string {
 // monthQuery builds the Gmail search for one WIB month. The date filter is inclusive of the first
 // day and exclusive of the next month's first day; results are still re-checked locally before
 // import because Gmail's date filter is timezone-approximate.
-func (s *Service) monthQuery(month string) string {
+func (s *Service) monthQuery(gate *sourceGate, month string) string {
+	base := gate.queryFilter()
+	if base == "" {
+		return ""
+	}
+	if s.Settings.QueryFilter != "" {
+		base = "(" + base + ") (" + s.Settings.QueryFilter + ")"
+	}
 	start, end := monthWindow(month)
 	startDate := start.In(jakarta).Format("2006/01/02")
 	endDate := end.In(jakarta).Format("2006/01/02")
-	return fmt.Sprintf("%s after:%s before:%s", s.Settings.QueryFilter, startDate, endDate)
+	return fmt.Sprintf("%s after:%s before:%s", base, startDate, endDate)
 }
 
 // BackfillPending reports whether the rolling window still has a missing month. It exists so a
