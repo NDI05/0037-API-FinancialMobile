@@ -399,6 +399,9 @@ func (s *Store) UpdateUserBank(ctx context.Context, ownerID, bankID string, cust
 		return UserBank{}, err
 	}
 	defer func() { _ = tx.Rollback() }()
+	if err := ensureNoDeletionTx(ctx, tx, ownerID); err != nil {
+		return UserBank{}, err
+	}
 	var catalogID, storedCustom, label string
 	var archivedAt sql.NullString
 	err = tx.QueryRowContext(ctx, `SELECT COALESCE(catalog_id, ''), COALESCE(custom_name, ''),

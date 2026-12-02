@@ -7,6 +7,7 @@
 **Commit perbaikan replay:** `1cd0601` (`fix(onboarding): allow empty replay after registration is complete`)
 **Commit katalog:** `9bf14f3` (`chore(onboarding): pin active bank catalog count at 34`)
 **Commit kompatibilitas akhir:** `03c2c1d` (`fix(onboarding): keep summary upsert and legacy HTTP suite compatible`)
+**Commit test skema tambahan:** `a929185` (`test(onboarding): cover legacy session scope, XOR check, and inactive catalog`)
 **Lingkup:** migrasi `023`–`029`, store bank/onboarding, scope sesi, route gate, katalog bank, dan test.
 
 Tidak ada secret, token, alamat email nyata, atau nilai transaksi produksi di dokumen ini. Semua
@@ -25,7 +26,7 @@ pengenal di fixture bersifat sintetis (`@example.test`).
 
 ## Verifikasi yang dijalankan
 
-Semua perintah dijalankan dari worktree `fm-data` pada tip kode `03c2c1d` (sebelum commit dokumen
+Semua perintah dijalankan dari worktree `fm-data` pada tip kode `a929185` (sebelum commit dokumen
 ini).
 
 | Perintah | Hasil |
@@ -44,8 +45,10 @@ insert `manual_bank_required` pada database throwaway milik fixture HTTP lama ya
 
 Test baru yang lulus:
 
-- katalog: pencarian alias/stable code case-insensitive, pagination, flag impor;
-- `AddUserBank` idempoten, unarchive memakai `bankId` lama, isolasi pemilik;
+- katalog: pencarian alias/stable code case-insensitive, pagination, flag impor, entri nonaktif
+  tidak pernah tampil;
+- `AddUserBank` idempoten, unarchive memakai `bankId` lama, isolasi pemilik, dan constraint XOR
+  katalog/nama kustom di level skema;
 - rename bank kustom, guard bank aktif terakhir, 404 untuk bank pemilik lain;
 - onboarding atomik: nol bank, pilihan kedua invalid tanpa partial write, replay tanpa duplikasi,
   dan rollback penuh saat sesi tidak ditemukan;
@@ -103,6 +106,7 @@ Status legacy pada fixture:
 - 1 akun password tanpa identitas Google → `registration_completed_at` terisi (kompatibilitas login
   lama).
 - 1 akun dengan identitas Google → tetap `NULL` (wajib onboarding pada login Google berikutnya).
+- 1 sesi legacy → `auth_sessions.scope = 'full'` dari default kolom.
 - `CountLegacyAccountsWithoutBanks` = **2** sebelum ada pemilihan bank.
 
 ## Handling akun/transaksi legacy
