@@ -77,3 +77,13 @@ Gate runtime, UAT Google/Gmail/Azure, migrasi/deletion data, penerimaan fitur v0
 | Notifikasi | Preferensi opt-in default mati, registrasi perangkat idempoten, token tersegel, event/delivery hanya untuk batch delta yang dikomit, retry idempoten. | PASS test store/HTTP; transport FCM NOT RUN. |
 | Widget | Kontrak data per bank dan aturan penyimpanan privat didokumentasikan; tidak ada entity backend baru. | Dokumen PASS; render Android NOT RUN. |
 | Bukti | `build`, `vet`, `test ./...` PASS pada `feat/fm-domain`; detail di `docs/reports/evidence/DOMAIN_API_2026-12-03.md`. | Selesai di worktree; belum merge/push/deploy. |
+
+## Sprint QA integrasi dan OpenAPI — 3 Desember 2026 WIB
+
+| Area | Hasil | Status |
+|---|---|---|
+| Acceptance | Daftar tanpa bank diblokir, completion idempoten, login langsung Beranda, isolasi bank, deletion + receipt, dan FR-53 throttle login Google lulus test HTTP. | PASS lokal. |
+| Migrasi | Fresh 29 migrasi/34 katalog/5 source; upgrade `022` mempertahankan 2 transaksi/6.912 minor, 0 bank tebakan, ciphertext ringkasan identik, FK bersih. | PASS. |
+| Kontrak | OpenAPI 3.0.3 di-embed, `/openapi.json` + `/docs`, 48 path cocok dengan `server.go`, Redocly 0 error, Swagger UI 61 operasi. | PASS. |
+| Traceability | Matrix T01–T13 dan gate acceptance ditulis dengan status PASS/PARTIAL/NOT RUN; ERD/data dictionary dibuat dari skema termigrasi. | Selesai. |
+| Bukti | `build`, `vet`, `test ./...` PASS pada worktree `fm-qa`; detail di `docs/reports/evidence/QA_ACCEPTANCE_2026-12-03.md`. | Backend lokal PASS; provider/device/produksi NOT RUN. |
