@@ -185,7 +185,7 @@ Refresh token onboarding tetap menghasilkan access token onboarding sampai penda
 
 | Versi | Isi |
 | --- | --- |
-| `023` | `users.registration_completed_at`, `auth_sessions.scope`, katalog 33 bank, `user_banks`, `bank_import_sources` |
+| `023` | `users.registration_completed_at`, `auth_sessions.scope`, katalog 34 bank, `user_banks`, `bank_import_sources` |
 | `024` | `transactions.bank_id`, `transactions.method_code`, index bank/bulan, trigger owner/manual/method |
 | `025` | Rebuild `summaries` dengan `bank_id` nullable + unique expression index; `analyses.bank_id` |
 | `026` | Preferensi notifikasi, registrasi perangkat, event, relasi event-transaksi, delivery |

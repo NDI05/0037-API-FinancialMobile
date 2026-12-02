@@ -69,7 +69,7 @@ Test baru yang lulus:
 `TestFreshDatabaseReachesOnboardingSchema`:
 
 - `schema_migrations` = **29**; versi `023`–`029` semuanya tercatat.
-- `bank_catalog` aktif = **33** entri.
+- `bank_catalog` aktif = **34** entri.
 - `bank_import_sources` aktif = **5** (Mandiri QRIS + BI_FAST; BRI QRIS + TRANSFER + BI_FAST).
 - Tabel baru ada: `bank_catalog`, `user_banks`, `bank_import_sources`,
   `notification_preferences`, `device_registrations`, `notification_events`,

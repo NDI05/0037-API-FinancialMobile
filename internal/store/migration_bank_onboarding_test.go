@@ -40,8 +40,8 @@ func TestFreshDatabaseReachesOnboardingSchema(t *testing.T) {
 		Scan(&catalogs); err != nil {
 		t.Fatal(err)
 	}
-	if catalogs < 25 {
-		t.Fatalf("active catalog entries = %d, want >= 25", catalogs)
+	if catalogs != 34 {
+		t.Fatalf("active catalog entries = %d, want 34", catalogs)
 	}
 	var sources int
 	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM bank_import_sources WHERE active = 1`).
