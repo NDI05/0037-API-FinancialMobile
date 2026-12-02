@@ -35,6 +35,10 @@ func newPollingFixture(t *testing.T, backfillMonths int) *syncFixture {
 			KDF: "scrypt:N=32768,r=8,p=1"}, now); err != nil {
 		t.Fatal(err)
 	}
+	if _, _, err := data.AddUserBank(ctx, store.OwnerIDForEmail("gmail-poll@example.test"),
+		store.BankSelection{CatalogID: "bank_mandiri"}); err != nil {
+		t.Fatal(err)
+	}
 	provider := &FakeProvider{ProfileValue: Profile{EmailAddress: "user@gmail.test", HistoryID: "900"}}
 	exchanger := &FakeExchanger{ByRefresh: map[string]TokenSet{
 		"refresh-1": {AccessToken: "access-1", RefreshToken: "refresh-1",

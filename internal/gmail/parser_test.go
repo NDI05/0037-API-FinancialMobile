@@ -22,7 +22,7 @@ Terima kasih telah menggunakan Livin' by Mandiri.
 `
 
 func rawEmail(subject, body string) []byte {
-	return []byte("From: Livin <no-reply@livin.co.id>\r\n" +
+	return []byte("From: Livin <no-reply@bankmandiri.co.id>\r\n" +
 		"To: user@gmail.test\r\n" +
 		"Subject: " + subject + "\r\n" +
 		"MIME-Version: 1.0\r\n" +

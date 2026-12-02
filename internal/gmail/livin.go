@@ -5,6 +5,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/pam/recap/backend-go/internal/store"
 )
 
 // Livin notification parsing.
@@ -25,12 +27,19 @@ type ParsedNotification struct {
 	MerchantLabel string
 	Description   string
 	Reference     string
+	// MethodCode is the proven transaction method (QRIS/TRANSFER/BI_FAST). The source gate must
+	// still match it to an active bank_import_sources row before the row may be imported.
+	MethodCode string
+	// FeeMinor and TotalMinor are audit-only. Import always uses AmountMinor (the principal);
+	// a fee is never turned into a second transaction (OI-25 stays open).
+	FeeMinor   int64
+	TotalMinor int64
 }
 
 // TemplateVersion identifies the parser generation stored with imported rows. v3 parses every
 // printed rupiah amount into minor units (1/100 IDR); v1/v2 stored whole rupiah, which made every
 // imported row look 100x smaller than the same amount entered manually.
-const TemplateVersion = "gmail-livin-v3"
+const TemplateVersion = TemplateLivin
 
 var (
 	jakarta = mustLoadJakarta()
@@ -45,13 +54,19 @@ var (
 	// notification emails use the stacked form, so both must parse.
 	labelBarePattern = regexp.MustCompile(`(?i)^(penerima|nama penerima|merchant|nama merchant|` +
 		`toko|nama toko|biller|nama biller|merchant name|recipient)\s*:?\s*$`)
-	amountPattern = regexp.MustCompile(`(?i)(?:jumlah|nominal|total(?:\s+pembayaran)?|amount|` +
-		`nominal transaksi)\s*[:\-]?\s*(?:rp\.?\s*)?([0-9][0-9.,]*)`)
+	// labelSpacePattern handles the two-column HTML layout where the label and its value are on the
+	// same line without a colon ("Penerima Penerima Contoh"). It is tried last so an inline
+	// "Label: value" and a stacked bare label keep their existing precedence.
+	labelSpacePattern = regexp.MustCompile(`(?i)^(penerima|nama penerima|merchant|nama merchant|` +
+		`toko|nama toko|biller|nama biller|merchant name|recipient)\s+(.+)$`)
+	amountPattern = regexp.MustCompile(`(?i)(?:jumlah|nominal(?:\s+(?:transfer|transaksi))?|` +
+		`total(?:\s+pembayaran)?|amount)\s*[:\-]?\s*(?:rp\.?\s*)?([0-9][0-9.,]*)`)
 	standaloneAmountPattern = regexp.MustCompile(`(?i)rp\.?\s*([0-9][0-9.,]*)`)
 	datePattern             = regexp.MustCompile(`(?i)(?:tanggal(?:\s*(?:&|dan)?\s*waktu)?|` +
 		`waktu|transaction date|date)\s*[:\-]\s*(.+)$`)
-	referencePattern = regexp.MustCompile(`(?i)(?:no\.?\s*referensi|nomor referensi|reference|` +
-		`ref(?:erence)?\s*(?:no|number)?|no\.?\s*transaksi)\s*[:\-]?\s*([A-Za-z0-9.\-]{4,64})`)
+	referencePattern = regexp.MustCompile(`(?i)(?:no\.?\s*referensi(?:\s+bi[\s-]?fast)?|` +
+		`nomor referensi|reference|ref(?:erence)?\s*(?:no|number)?|no\.?\s*transaksi)` +
+		`\s*[:\-]?\s*([A-Za-z0-9.\-]{4,64})`)
 	identifierPattern = regexp.MustCompile(`^[0-9][0-9 .\-/:]*$`)
 	// dateLabelPattern strips the inline label words that travel with the date value in the
 	// stacked production layout. Case-insensitive because production prints "Tanggal".
@@ -90,6 +105,15 @@ var (
 		"2 Jan 2006 15:04",
 		"02 January 2006 15:04:05",
 		"02 January 2006 15:04",
+		"02 January 2006, 03:04 PM",
+		"02 January 2006 03:04 PM",
+		"2 January 2006, 03:04 PM",
+		"2 January 2006 03:04 PM",
+		"02 Jan 2006, 03:04 PM",
+		"02 Jan 2006 03:04 PM",
+		"2 Jan 2006, 03:04 PM",
+		"2 Jan 2006 03:04 PM",
+		"02 January 2006, 15:04",
 		"02 Jan 2006",
 		"2 Jan 2006",
 		"02/01/2006 15:04:05",
@@ -118,36 +142,58 @@ func ParseLivinNotification(decoded DecodedMessage) ParsedNotification {
 	lines := NormalizeLines(decoded.Subject + "\n" + decoded.Text)
 	haystack := strings.ToLower(decoded.Subject + "\n" + decoded.Text)
 	if !looksLikeLivin(haystack) {
-		return ParsedNotification{Status: "UNRESOLVED", Reason: "template_unknown"}
+		return ParsedNotification{Status: "UNRESOLVED", Reason: ReasonTemplateUnknown}
 	}
 	result := ParsedNotification{
 		Status:      "UNRESOLVED",
 		Direction:   inferDirection(haystack),
 		Description: truncate(sanitize(decoded.Subject), 200),
+		MethodCode:  inferLivinMethod(haystack),
+	}
+	if reason := ineligibleReason(haystack); reason != "" {
+		result.Reason = reason
+		return result
+	}
+	// A template is only importable when it proves the successful posting state. A QRIS mention or
+	// a bank name alone is not success.
+	if !successPattern.MatchString(haystack) {
+		result.Reason = ReasonStatusUnproven
+		return result
 	}
 	reference := ""
 	if match := referencePattern.FindStringSubmatch(decoded.Subject + "\n" + decoded.Text); match != nil {
 		reference = strings.TrimSpace(match[1])
 		result.Reference = reference
 	}
+	if result.MethodCode == store.MethodBIFast && reference == "" {
+		// BI-FAST is a cross-bank movement: without a printed reference it cannot be reconciled,
+		// so it stays unresolved instead of importing an unreconcilable row.
+		result.Reason = ReasonReferenceMissing
+	}
 	merchant := findLabel(lines, reference)
 	switch {
 	case merchant == "":
-		result.Reason = "merchant_missing"
+		result.Reason = ReasonMerchantMissing
 	case isIdentifierLabel(merchant):
-		result.Reason = "unsafe_merchant"
+		result.Reason = ReasonUnsafeMerchant
 	default:
 		result.MerchantLabel = truncate(sanitize(merchant), 160)
 	}
-	amount, ok := findAmount(lines)
-	if !ok {
-		result.Reason = firstReason(result.Reason, "amount_missing")
+	amount, amountReason := findAmount(lines)
+	if amountReason != "" {
+		result.Reason = firstReason(result.Reason, amountReason)
 	} else {
 		result.AmountMinor = amount
+		fee, total, reason := auditAmounts(lines, amount)
+		if reason != "" {
+			result.Reason = firstReason(result.Reason, reason)
+		} else {
+			result.FeeMinor, result.TotalMinor = fee, total
+		}
 	}
 	eventAt, ok := findEventAt(lines)
 	if !ok {
-		result.Reason = firstReason(result.Reason, "event_time_missing")
+		result.Reason = firstReason(result.Reason, ReasonEventTimeMissing)
 	} else {
 		result.EventAt = eventAt
 	}
@@ -162,26 +208,23 @@ func ParseLivinNotification(decoded DecodedMessage) ParsedNotification {
 }
 
 func looksLikeLivin(haystack string) bool {
+	// Reject another bank's template before accepting a shared phrase such as "QRIS" or
+	// "Transaksi Berhasil". The source gate already picks the parser from the sender row; this
+	// second check keeps a mislabelled body from crossing templates.
+	if hasAny(haystack, "brimo transaction details", "transaction summary") {
+		return false
+	}
 	if strings.Contains(haystack, "livin") {
 		return true
 	}
 	for _, marker := range []string{"pembayaran berhasil", "transaksi berhasil",
-		"transfer berhasil", "pembayaran qris", "qris"} {
+		"transfer berhasil", "pembayaran qris", "qris", "bi fast", "bi-fast",
+		"transfer dengan"} {
 		if strings.Contains(haystack, marker) {
 			return true
 		}
 	}
 	return false
-}
-
-func inferDirection(haystack string) string {
-	for _, marker := range []string{"menerima", "diterima", "dana masuk", "transfer masuk",
-		"uang masuk", "top up", "topup", "refund", "pengembalian dana"} {
-		if strings.Contains(haystack, marker) {
-			return "CREDIT"
-		}
-	}
-	return "DEBIT"
 }
 
 // findLabel returns the business name, preferring Penerima over Merchant. Values that are only
@@ -213,6 +256,12 @@ func findLabel(lines []string, reference string) string {
 				value = candidate
 				break
 			}
+			if looksLikeFieldValue(value) {
+				continue
+			}
+		} else if match := labelSpacePattern.FindStringSubmatch(line); match != nil {
+			key = strings.ToLower(strings.TrimSpace(match[1]))
+			value = strings.TrimSpace(match[2])
 			if looksLikeFieldValue(value) {
 				continue
 			}
@@ -344,11 +393,11 @@ func isBridgeFieldLine(value string) bool {
 		datePattern.MatchString(value) || bareTimePattern.MatchString(value)
 }
 
-func findAmount(lines []string) (int64, bool) {
+func findAmount(lines []string) (int64, string) {
 	for _, line := range lines {
 		if match := amountPattern.FindStringSubmatch(line); match != nil {
 			if value, ok := parseIDRAmount(match[1]); ok {
-				return value, true
+				return value, ""
 			}
 		}
 	}
@@ -361,9 +410,12 @@ func findAmount(lines []string) (int64, bool) {
 		}
 	}
 	if len(candidates) == 1 {
-		return candidates[0], true
+		return candidates[0], ""
 	}
-	return 0, false
+	if len(candidates) > 1 {
+		return 0, ReasonAmountAmbiguous
+	}
+	return 0, ReasonAmountMissing
 }
 
 // parseIDRAmount turns a printed rupiah amount into minor units (1/100 IDR), the unit the API

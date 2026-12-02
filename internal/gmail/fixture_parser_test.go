@@ -1,0 +1,151 @@
+package gmail
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/pam/recap/backend-go/internal/store"
+)
+
+func loadV03FixtureRaw(t *testing.T, name string) []byte {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("..", "..", "fixtures", "gmail", "finance-mobile-v03", name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+func loadV03Fixture(t *testing.T, name string) DecodedMessage {
+	t.Helper()
+	decoded, err := DecodeMessage(loadV03FixtureRaw(t, name))
+	if err != nil {
+		t.Fatalf("decode %s: %v", name, err)
+	}
+	return decoded
+}
+
+func TestV03FixtureParsers(t *testing.T) {
+	cases := []struct {
+		name      string
+		parse     func(DecodedMessage) ParsedNotification
+		status    string
+		reason    string
+		method    string
+		amount    int64
+		fee       int64
+		total     int64
+		eventAt   time.Time
+		merchant  string
+		reference string
+		direction string
+	}{
+		{
+			name:      "mandiri-bi-fast.eml",
+			parse:     ParseLivinNotification,
+			status:    "PARSED",
+			method:    store.MethodBIFast,
+			amount:    10_000_000,
+			fee:       250_000,
+			total:     10_250_000,
+			eventAt:   time.Date(2026, 11, 12, 14, 20, 0, 0, jakarta),
+			merchant:  "Penerima Contoh",
+			reference: "900000000001",
+			direction: "DEBIT",
+		},
+		{
+			name:      "bri-qris.eml",
+			parse:     ParseBRINotification,
+			status:    "PARSED",
+			method:    store.MethodQRIS,
+			amount:    5_500_000,
+			fee:       0,
+			total:     5_500_000,
+			eventAt:   time.Date(2026, 11, 12, 15, 1, 0, 0, jakarta),
+			merchant:  "Toko Contoh",
+			reference: "900000000002",
+			direction: "DEBIT",
+		},
+		{
+			name:      "bri-transfer-sesama.eml",
+			parse:     ParseBRINotification,
+			status:    "PARSED",
+			method:    store.MethodTransfer,
+			amount:    9_000_000,
+			fee:       0,
+			total:     9_000_000,
+			eventAt:   time.Date(2026, 11, 12, 15, 12, 0, 0, jakarta),
+			merchant:  "Penerima Contoh",
+			reference: "900000000003",
+			direction: "DEBIT",
+		},
+		{
+			name:      "bri-transfer-antarbank.eml",
+			parse:     ParseBRINotification,
+			status:    "PARSED",
+			method:    store.MethodBIFast,
+			amount:    6_000_000,
+			fee:       250_000,
+			total:     6_250_000,
+			eventAt:   time.Date(2026, 11, 12, 15, 23, 0, 0, jakarta),
+			merchant:  "Penerima Contoh",
+			reference: "900000000004",
+			direction: "DEBIT",
+		},
+		{
+			name:      "jago-payment.eml",
+			parse:     ParseJagoNotification,
+			status:    "UNRESOLVED",
+			reason:    ReasonQRISMarkerMissing,
+			method:    store.MethodQRIS,
+			amount:    4_500_000,
+			eventAt:   time.Date(2026, 11, 12, 16, 35, 0, 0, jakarta),
+			merchant:  "Merchant Example",
+			direction: "DEBIT",
+		},
+		{
+			name:      "jago-transfer.eml",
+			parse:     ParseJagoNotification,
+			status:    "UNRESOLVED",
+			reason:    ReasonStatusUnproven,
+			method:    store.MethodTransfer,
+			amount:    7_500_000,
+			eventAt:   time.Date(2026, 11, 12, 16, 47, 0, 0, jakarta),
+			merchant:  "Penerima Contoh",
+			direction: "DEBIT",
+		},
+	}
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			parsed := test.parse(loadV03Fixture(t, test.name))
+			if parsed.Status != test.status || parsed.Reason != test.reason {
+				t.Fatalf("status/reason = %s/%s, want %s/%s", parsed.Status, parsed.Reason,
+					test.status, test.reason)
+			}
+			if parsed.MethodCode != test.method {
+				t.Fatalf("method = %q, want %q", parsed.MethodCode, test.method)
+			}
+			if parsed.AmountMinor != test.amount {
+				t.Fatalf("amount = %d, want %d", parsed.AmountMinor, test.amount)
+			}
+			if parsed.FeeMinor != test.fee || parsed.TotalMinor != test.total {
+				t.Fatalf("fee/total = %d/%d, want %d/%d", parsed.FeeMinor, parsed.TotalMinor,
+					test.fee, test.total)
+			}
+			if !parsed.EventAt.Equal(test.eventAt) {
+				t.Fatalf("eventAt = %s, want %s", parsed.EventAt, test.eventAt)
+			}
+			if parsed.MerchantLabel != test.merchant {
+				t.Fatalf("merchant = %q, want %q", parsed.MerchantLabel, test.merchant)
+			}
+			if parsed.Reference != test.reference {
+				t.Fatalf("reference = %q, want %q", parsed.Reference, test.reference)
+			}
+			if parsed.Direction != test.direction {
+				t.Fatalf("direction = %q, want %q", parsed.Direction, test.direction)
+			}
+		})
+	}
+}

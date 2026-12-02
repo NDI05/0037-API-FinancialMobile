@@ -1,0 +1,13 @@
+From: Fixture <fixture@bri.co.id.example>
+To: fixture@example.invalid
+Subject: Pembelian QRIS Berhasil
+Content-Type: text/html; charset="utf-8"
+Content-Transfer-Encoding: quoted-printable
+MIME-Version: 1.0
+
+<html><body><h1>BRImo Transaction Details</h1><table><tr><td>Total Transaksi<=
+/td><td>Rp55.000</td></tr><tr><td>Nomor Referensi</td><td>900000000002</td></=
+tr><tr><td>Tanggal Transaksi</td><td>12 Nov 2026 15:01 WIB</td></tr><tr><td>J=
+enis Transaksi</td><td>QRIS Bayar</td></tr><tr><td>Nama Merchant</td><td>Toko=
+ Contoh</td></tr><tr><td>Nominal</td><td>Rp55.000</td></tr><tr><td>Biaya Admi=
+n</td><td>Rp0</td></tr></table></body></html>

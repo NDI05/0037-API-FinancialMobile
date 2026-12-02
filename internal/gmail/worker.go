@@ -28,6 +28,15 @@ type pageProgress struct {
 // runBackfill advances the rolling one-year window by one month (current month first).
 func (s *Service) runBackfill(ctx context.Context, connection store.GmailConnection,
 	accessToken string) error {
+	gate, err := s.loadSourceGate(ctx, connection.OwnerID)
+	if err != nil {
+		return err
+	}
+	if !gate.eligible() {
+		// No selected bank has an active import source: do not scan, and do not fabricate an
+		// empty month job. The next tick re-checks after the owner selects/activates a source.
+		return nil
+	}
 	now := s.Now()
 	month, ok := s.nextBackfillMonth(ctx, connection, now)
 	if !ok {
@@ -76,6 +85,14 @@ func (s *Service) runBackfill(ctx context.Context, connection store.GmailConnect
 // the current month, then resumes from a fresh profile history id.
 func (s *Service) runDelta(ctx context.Context, connection store.GmailConnection,
 	accessToken string) error {
+	gate, err := s.loadSourceGate(ctx, connection.OwnerID)
+	if err != nil {
+		return err
+	}
+	if !gate.eligible() {
+		// Same gate as backfill and recovery: no verified active source means no history scan.
+		return nil
+	}
 	now := s.Now()
 	job, err := s.Store.EnsureGmailDeltaJob(ctx, connection.OwnerID, now.Add(-48*time.Hour), now, now)
 	if err != nil {
@@ -91,11 +108,11 @@ func (s *Service) runDelta(ctx context.Context, connection store.GmailConnection
 	// A recovery run encodes its month/baseline/checkpoint in the sealed page token. Resume there
 	// before touching history.list, otherwise a bounded recovery would restart from page one.
 	if _, _, _, resuming := decodeRecoveryState(job.PageToken); resuming {
-		return s.recoverHistory(ctx, connection, accessToken, job, "history_expired")
+		return s.recoverHistory(ctx, connection, accessToken, gate, job, "history_expired")
 	}
 	cursor := connection.HistoryCursor
 	if cursor == "" {
-		return s.recoverHistory(ctx, connection, accessToken, job, "cursor_missing")
+		return s.recoverHistory(ctx, connection, accessToken, gate, job, "cursor_missing")
 	}
 	pageToken := job.PageToken
 	latest := cursor
@@ -104,12 +121,13 @@ func (s *Service) runDelta(ctx context.Context, connection store.GmailConnection
 			s.Settings.PageSize)
 		if listErr != nil {
 			if IsHistoryExpired(listErr) {
-				return s.recoverHistory(ctx, connection, accessToken, job, "history_expired")
+				return s.recoverHistory(ctx, connection, accessToken, gate, job, "history_expired")
 			}
 			s.failJob(ctx, connection, job, listErr)
 			return listErr
 		}
-		if err := s.importHistoryMessages(ctx, connection, accessToken, page.MessageIDs); err != nil {
+		if err := s.importHistoryMessages(ctx, connection, accessToken, gate, page.MessageIDs,
+			true); err != nil {
 			s.failJob(ctx, connection, job, err)
 			return err
 		}
@@ -170,7 +188,10 @@ func decodeRecoveryState(raw string) (month, baseline, pageToken string, ok bool
 // The scan is bounded by MaxPagesPerRun per tick, so a large downtime is resumed by the next tick
 // from the sealed checkpoint instead of restarting.
 func (s *Service) recoverHistory(ctx context.Context, connection store.GmailConnection,
-	accessToken string, job store.GmailSyncJob, reason string) error {
+	accessToken string, gate *sourceGate, job store.GmailSyncJob, reason string) error {
+	if !gate.eligible() {
+		return nil
+	}
 	now := s.Now()
 	baseline, resumeMonth, resumeToken := "", "", ""
 	resuming := false
@@ -228,7 +249,7 @@ func (s *Service) recoverHistory(ctx context.Context, connection store.GmailConn
 		if resuming && month == resumeMonth {
 			startToken = resumeToken
 		}
-		query := recoveryQuery(s.Settings.QueryFilter, from, to)
+		query := recoveryQuery(gate.queryFilter(), from, to)
 		progress, err := s.importMonthPages(ctx, connection, accessToken, month, startToken,
 			"recover:"+job.ID, query, func(page pageProgress) error {
 				nextToken := page.NextToken
@@ -264,7 +285,7 @@ func (s *Service) recoverHistory(ctx context.Context, connection store.GmailConn
 	}
 	// Replay from the baseline so notifications that arrived during the recovery scan are not lost.
 	connection.HistoryCursor = baseline
-	return s.replayDeltaAfterRecovery(ctx, connection, accessToken)
+	return s.replayDeltaAfterRecovery(ctx, connection, accessToken, gate)
 }
 
 // recoveryQuery filters one recovery month by absolute unix bounds. after:/before: are inclusive of
@@ -287,7 +308,7 @@ func monthsBetween(start, end time.Time) []string {
 // expiry is not recovered recursively: the job is closed and the normal 15-minute delta cadence
 // retries later, while the month scans above keep every retained notification importable.
 func (s *Service) replayDeltaAfterRecovery(ctx context.Context, connection store.GmailConnection,
-	accessToken string) error {
+	accessToken string, gate *sourceGate) error {
 	now := s.Now()
 	if connection.HistoryCursor == "" {
 		return nil
@@ -318,7 +339,8 @@ func (s *Service) replayDeltaAfterRecovery(ctx context.Context, connection store
 			s.failJob(ctx, connection, job, listErr)
 			return listErr
 		}
-		if err := s.importHistoryMessages(ctx, connection, accessToken, page.MessageIDs); err != nil {
+		if err := s.importHistoryMessages(ctx, connection, accessToken, gate, page.MessageIDs,
+			false); err != nil {
 			s.failJob(ctx, connection, job, err)
 			return err
 		}
@@ -396,8 +418,18 @@ type candidatePlacement struct {
 func (s *Service) importMonthPages(ctx context.Context, connection store.GmailConnection,
 	accessToken, month, startToken, prefix, queryOverride string,
 	checkpoint func(pageProgress) error) (pageProgress, error) {
+	gate, err := s.loadSourceGate(ctx, connection.OwnerID)
+	if err != nil {
+		return pageProgress{}, err
+	}
+	if queryOverride == "" && !gate.eligible() {
+		// The owner has no verified active source. Do not create a job and do not scan: a fake
+		// "empty" scan would hide the missing bank selection.
+		return pageProgress{Done: true}, nil
+	}
 	now := s.Now()
-	importJob, err := s.Store.CreateImportJob(ctx, connection.OwnerID, month, TemplateVersion, now)
+	importJob, err := s.Store.CreateImportJob(ctx, connection.OwnerID, month,
+		ImportJobTemplateVersion, now)
 	if err != nil {
 		return pageProgress{}, err
 	}
@@ -412,7 +444,7 @@ func (s *Service) importMonthPages(ctx context.Context, connection store.GmailCo
 	progress := pageProgress{NextToken: startToken}
 	query := queryOverride
 	if query == "" {
-		query = s.monthQuery(month)
+		query = s.monthQuery(gate, month)
 	}
 	for pages := 0; pages < s.Settings.MaxPagesPerRun; pages++ {
 		list, err := s.Provider.ListMessages(ctx, accessToken, query, progress.NextToken,
@@ -421,7 +453,8 @@ func (s *Service) importMonthPages(ctx context.Context, connection store.GmailCo
 			s.finalizeMonthJob(ctx, connection.OwnerID, importJob.ID, progress, "PARTIAL", classifyError(err))
 			return pageProgress{}, err
 		}
-		placements, err := s.buildCandidates(ctx, connection, accessToken, refIDs(list.Messages), month)
+		placements, err := s.buildCandidates(ctx, connection, accessToken, gate,
+			refIDs(list.Messages), month)
 		if err != nil {
 			s.finalizeMonthJob(ctx, connection.OwnerID, importJob.ID, progress, "PARTIAL", classifyError(err))
 			return pageProgress{}, err
@@ -561,7 +594,7 @@ func (s *Service) extraImportJob(ctx context.Context, ownerID, month string,
 	if id, ok := cache[month]; ok {
 		return id, nil
 	}
-	job, err := s.Store.CreateImportJob(ctx, ownerID, month, TemplateVersion, now)
+	job, err := s.Store.CreateImportJob(ctx, ownerID, month, ImportJobTemplateVersion, now)
 	if err != nil {
 		return "", err
 	}
@@ -640,17 +673,28 @@ func (s *Service) autoCategorize(ctx context.Context, ownerID string, transactio
 	s.Log.Info("gmail_category_window", "queued", queued)
 }
 
+// notifyImported is the nil-safe delta-only notification seam. It runs after ImportBatch has
+// committed, so a notifier failure can only lose a best-effort notification, never a transaction.
+func (s *Service) notifyImported(ctx context.Context, ownerID string, transactionIDs []string) {
+	if s.Notifier == nil || len(transactionIDs) == 0 {
+		return
+	}
+	if err := s.Notifier.NotifyImported(ctx, ownerID, transactionIDs); err != nil {
+		s.Log.Warn("gmail_import_notify_failed")
+	}
+}
+
 // importHistoryMessages parses history message ids, groups them by WIB month and imports each
 // group through the normal ingest pipeline.
 func (s *Service) importHistoryMessages(ctx context.Context, connection store.GmailConnection,
-	accessToken string, messageIDs []string) error {
+	accessToken string, gate *sourceGate, messageIDs []string, notify bool) error {
 	if len(messageIDs) == 0 {
 		return nil
 	}
 	now := s.Now()
 	byMonth := map[string][]store.ImportCandidate{}
 	for _, messageID := range messageIDs {
-		candidate, month, err := s.buildCandidate(ctx, connection, accessToken, messageID)
+		candidate, month, err := s.buildCandidate(ctx, connection, accessToken, gate, messageID)
 		if err != nil {
 			return err
 		}
@@ -666,7 +710,8 @@ func (s *Service) importHistoryMessages(ctx context.Context, connection store.Gm
 	sort.Strings(months)
 	for _, month := range months {
 		candidates := byMonth[month]
-		importJob, err := s.Store.CreateImportJob(ctx, connection.OwnerID, month, TemplateVersion, now)
+		importJob, err := s.Store.CreateImportJob(ctx, connection.OwnerID, month,
+			ImportJobTemplateVersion, now)
 		if err != nil {
 			return err
 		}
@@ -689,10 +734,13 @@ func (s *Service) importHistoryMessages(ctx context.Context, connection store.Gm
 			if importErr != nil {
 				s.finalizeMonthJob(ctx, connection.OwnerID, importJob.ID,
 					pageProgress{Seen: seen}, "PARTIAL", "import_failed")
-				return err
+				return importErr
 			}
 			seen += counts.Matched
 			s.autoCategorize(ctx, connection.OwnerID, importedIDs)
+			if notify {
+				s.notifyImported(ctx, connection.OwnerID, importedIDs)
+			}
 		}
 		state := "COMPLETE"
 		if seen == 0 {
@@ -704,10 +752,12 @@ func (s *Service) importHistoryMessages(ctx context.Context, connection store.Gm
 }
 
 func (s *Service) buildCandidates(ctx context.Context, connection store.GmailConnection,
-	accessToken string, messageIDs []string, month string) ([]candidatePlacement, error) {
+	accessToken string, gate *sourceGate, messageIDs []string,
+	month string) ([]candidatePlacement, error) {
 	placements := make([]candidatePlacement, 0, len(messageIDs))
 	for _, messageID := range messageIDs {
-		candidate, messageMonth, err := s.buildCandidate(ctx, connection, accessToken, messageID)
+		candidate, messageMonth, err := s.buildCandidate(ctx, connection, accessToken, gate,
+			messageID)
 		if err != nil {
 			return nil, err
 		}
@@ -725,7 +775,7 @@ func (s *Service) buildCandidates(ctx context.Context, connection store.GmailCon
 // buildCandidate fetches one raw message (memory only), decodes and parses it, and returns the
 // candidate plus the WIB month it belongs to ("" for unparsed notifications).
 func (s *Service) buildCandidate(ctx context.Context, connection store.GmailConnection,
-	accessToken, messageID string) (store.ImportCandidate, string, error) {
+	accessToken string, gate *sourceGate, messageID string) (store.ImportCandidate, string, error) {
 	sourceRef := store.GmailSourceRef(connection.AccountEmailHash, messageID)
 	raw, err := s.Provider.GetMessage(ctx, accessToken, messageID)
 	if err != nil {
@@ -738,23 +788,40 @@ func (s *Service) buildCandidate(ctx context.Context, connection store.GmailConn
 			SourceRef:     sourceRef,
 			Status:        "UNRESOLVED",
 			Reason:        "mime_unreadable",
-			ParserVersion: TemplateVersion,
+			ParserVersion: ImportJobTemplateVersion,
 		}, "", nil
 	}
-	parsed := ParseLivinNotification(decoded)
+	gated := gate.parseWithGate(decoded)
+	parsed := gated.Parsed
 	if parsed.Status != "PARSED" {
+		parserVersion := gated.TemplateVersion
+		if parserVersion == "" {
+			parserVersion = ImportJobTemplateVersion
+		}
 		return store.ImportCandidate{
 			Fingerprint:   s.Store.IngestFingerprint(sourceRef, "", "", 0, time.Unix(0, 0)),
 			SourceRef:     sourceRef,
 			Status:        "UNRESOLVED",
-			Reason:        firstNonEmpty(parsed.Reason, "template_unknown"),
-			ParserVersion: TemplateVersion,
+			Reason:        firstNonEmpty(parsed.Reason, ReasonTemplateUnknown),
+			ParserVersion: parserVersion,
 			Description:   parsed.Description,
 		}, "", nil
 	}
 	eventAt := parsed.EventAt
 	if eventAt.Location() != jakarta {
 		eventAt = eventAt.In(jakarta)
+	}
+	attributes := map[string]any{
+		"sourceDomain":    gated.SourceDomain,
+		"methodCode":      gated.MethodCode,
+		"templateVersion": gated.TemplateVersion,
+	}
+	if parsed.Reference != "" {
+		attributes["reference"] = truncate(sanitize(parsed.Reference), 200)
+	}
+	if parsed.TotalMinor > 0 {
+		attributes["feeMinor"] = parsed.FeeMinor
+		attributes["totalMinor"] = parsed.TotalMinor
 	}
 	return store.ImportCandidate{
 		Fingerprint: s.Store.IngestFingerprint(sourceRef, parsed.MerchantLabel, parsed.Direction,
@@ -764,10 +831,13 @@ func (s *Service) buildCandidate(ctx context.Context, connection store.GmailConn
 		Direction:     parsed.Direction,
 		AmountMinor:   parsed.AmountMinor,
 		EventAt:       eventAt,
-		ParserVersion: TemplateVersion,
+		BankID:        gated.BankID,
+		MethodCode:    gated.MethodCode,
+		ParserVersion: gated.TemplateVersion,
 		Confidence:    1,
 		Description:   parsed.Description,
 		MerchantLabel: parsed.MerchantLabel,
+		Attributes:    attributes,
 	}, monthOf(eventAt), nil
 }
 
