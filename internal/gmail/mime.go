@@ -111,7 +111,7 @@ func decodeHeader(raw string) string {
 }
 
 var (
-	htmlBreakPattern = regexp.MustCompile(`(?i)<\s*(br|/p|/div|/tr)\s*/?\s*>`)
+	htmlBreakPattern = regexp.MustCompile(`(?i)<\s*(br|/p|/div|/tr|/h1|/h2|/h3|/table)\s*/?\s*>`)
 	htmlTagPattern   = regexp.MustCompile(`(?s)<[^>]*>`)
 	multiSpace       = regexp.MustCompile(`[ \t]+`)
 )
