@@ -9,6 +9,7 @@
 **Commit kompatibilitas akhir:** `03c2c1d` (`fix(onboarding): keep summary upsert and legacy HTTP suite compatible`)
 **Commit test skema tambahan:** `a929185` (`test(onboarding): cover legacy session scope, XOR check, and inactive catalog`)
 **Commit guard penghapusan bank:** `9b702e9` (`fix(onboarding): block bank writes during deletion and prove legacy session scope`)
+**Commit test guard penghapusan:** `69b7bb1` (`test(onboarding): cover bank writes during pending deletion`)
 **Lingkup:** migrasi `023`–`029`, store bank/onboarding, scope sesi, route gate, katalog bank, dan test.
 
 Tidak ada secret, token, alamat email nyata, atau nilai transaksi produksi di dokumen ini. Semua
@@ -27,7 +28,7 @@ pengenal di fixture bersifat sintetis (`@example.test`).
 
 ## Verifikasi yang dijalankan
 
-Semua perintah dijalankan dari worktree `fm-data` pada tip kode `9b702e9` (sebelum commit dokumen
+Semua perintah dijalankan dari worktree `fm-data` pada tip kode `69b7bb1` (sebelum commit dokumen
 ini).
 
 | Perintah | Hasil |
@@ -48,8 +49,9 @@ Test baru yang lulus:
 
 - katalog: pencarian alias/stable code case-insensitive, pagination, flag impor, entri nonaktif
   tidak pernah tampil;
-- `AddUserBank` idempoten, unarchive memakai `bankId` lama, isolasi pemilik, dan constraint XOR
-  katalog/nama kustom di level skema;
+- `AddUserBank` idempoten, unarchive memakai `bankId` lama, isolasi pemilik, constraint XOR
+  katalog/nama kustom di level skema, dan penolakan tulis bank saat penghapusan ruang kerja
+  berstatus PENDING;
 - rename bank kustom, guard bank aktif terakhir, 404 untuk bank pemilik lain;
 - onboarding atomik: nol bank, pilihan kedua invalid tanpa partial write, replay tanpa duplikasi,
   dan rollback penuh saat sesi tidak ditemukan;
