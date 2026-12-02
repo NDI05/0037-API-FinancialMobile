@@ -87,3 +87,12 @@ Gate runtime, UAT Google/Gmail/Azure, migrasi/deletion data, penerimaan fitur v0
 | Kontrak | OpenAPI 3.0.3 di-embed, `/openapi.json` + `/docs`, 48 path cocok dengan `server.go`, Redocly 0 error, Swagger UI 61 operasi. | PASS. |
 | Traceability | Matrix T01–T13 dan gate acceptance ditulis dengan status PASS/PARTIAL/NOT RUN; ERD/data dictionary dibuat dari skema termigrasi. | Selesai. |
 | Bukti | `build`, `vet`, `test ./...` PASS pada worktree `fm-qa`; detail di `docs/reports/evidence/QA_ACCEPTANCE_2026-12-03.md`. | Backend lokal PASS; provider/device/produksi NOT RUN. |
+
+## Sprint integrasi akhir — 3 Desember 2026 WIB
+
+| Area | Hasil | Status |
+|---|---|---|
+| Merge | Data `18a23f7` + tindak lanjut `0a90719`, Gmail `7fc37fb`, Domain `2042ca2`, QA `25537bc` masuk berurutan. | Selesai di branch integrasi. |
+| Verifikasi ulang | `build`, `vet`, `test ./...` PASS pada `0a90719`; migrasi fresh/upgrade `022` dan OpenAPI/Swagger PASS. | PASS lokal. |
+| Handoff | Traceability, ERD/data dictionary, OpenAPI, dan laporan integrasi tersedia; gate eksternal dinyatakan NOT RUN. | Selesai. |
+| Batas | Tidak ada merge ke `main`, deploy, atau perubahan database produksi. | Menunggu otorisasi pemilik. |
