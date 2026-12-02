@@ -401,6 +401,30 @@ func TestCompleteOnboardingConcurrentRequestsConverge(t *testing.T) {
 	}
 }
 
+func TestBankWritesBlockedDuringDeletion(t *testing.T) {
+	s, ctx := newSSOStore(t)
+	account, err := s.CreateAccount(ctx, "deletion-bank@example.test", "D", testBankDigest(),
+		time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	bank, _, err := s.AddUserBank(ctx, account.OwnerID, BankSelection{CatalogID: "bank_mandiri"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CreateOrGetDeletion(ctx, account.OwnerID, "receipt-hash", time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.AddUserBank(ctx, account.OwnerID,
+		BankSelection{CatalogID: "bank_bca"}); !errors.Is(err, ErrDeletionInProgress) {
+		t.Fatalf("add during deletion err = %v", err)
+	}
+	if _, err := s.UpdateUserBank(ctx, account.OwnerID, bank.BankID, stringPtr("Baru"), nil); !errors.Is(err,
+		ErrDeletionInProgress) {
+		t.Fatalf("update during deletion err = %v", err)
+	}
+}
+
 func TestTransactionBankTriggersFailClosed(t *testing.T) {
 	s, ctx := newSSOStore(t)
 	ownerA, err := s.CreateAccount(ctx, "trigger-a@example.test", "A", testBankDigest(), time.Now())
