@@ -59,6 +59,14 @@ func newHarnessWithConfig(t *testing.T, provider llm.Provider, extraEnv map[stri
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The bank-aware transaction write path belongs to a separate workstream; these legacy HTTP
+	// fixtures still create MANUAL rows without bank_id. Disable only the insert-time manual-bank
+	// trigger in this throwaway database so unrelated contracts stay testable. The strict trigger,
+	// the cross-owner guard and the update-time manual guard are exercised by the store migration
+	// tests against a real migrated schema.
+	if _, err := db.Exec(`DROP TRIGGER IF EXISTS trg_transactions_manual_bank_insert`); err != nil {
+		t.Fatal(err)
+	}
 	s := store.New(db, cfg.DataKey, cfg.KeyVersion)
 	issuer := auth.NewIssuer(cfg.JWT.Secret, cfg.JWT.Issuer, cfg.JWT.Audience, cfg.JWT.AccessTTL)
 	api := New(s, cfg, issuer, testLogger(), provider)

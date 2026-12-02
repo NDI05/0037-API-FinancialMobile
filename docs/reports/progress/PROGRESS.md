@@ -5,6 +5,7 @@ Tanggal laporan: **30 November 2026 WIB**. Sumber status runtime: source tree pa
 | Tanggal WIB | Pekerjaan | Hasil | Status / batas |
 |---|---|---|---|
 | 2026-11-30 | Menata dokumentasi repo backend Go dan memisahkan aturan peran dari laporan serta source. | README dan `AGENTS.md` menjadi pintu masuk; dokumen dipindahkan ke kategori; indeks peran PM/SE/QA/auditor dibuat; log progres dan sprint diperbarui; runbook host dipindahkan ke `docs/operations/`; setup Azure berstatus historis dipindahkan ke `docs/archive/operations/`; tautan lokal terdampak diperbaiki. | Verifikasi dokumen PASS. Tidak ada source, database, konfigurasi deployment, atau file workflow yang diubah pada lane ini. Belum commit/push. |
+| 2026-12-03 | Implementasi data/identitas Finance Mobile v0.3: migrasi `023`–`029`, katalog bank terkurasi, `user_banks`, onboarding atomik, scope sesi, gate route, dan tabel notifikasi. | `build`, `vet`, serta `test ./internal/store ./internal/httpapi ./internal/auth` PASS pada branch `feat/fm-data` (`a929185`). Migrasi fresh dan upgrade `022` diuji; transaksi/ringkasan legacy tetap `bank_id NULL`; suite HTTP lama memakai shim test-only sampai write path transaksi membawa `bank_id`. | Kode dan test selesai di worktree; belum merge/push/deploy. Bukti di [`DATA_IDENTITY_2026-12-02.md`](../evidence/DATA_IDENTITY_2026-12-02.md). |
 
 ## Keadaan requirement dan runtime yang diverifikasi
 

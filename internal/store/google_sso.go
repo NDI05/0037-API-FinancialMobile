@@ -295,7 +295,7 @@ func (s *Store) findOrCreateGoogleAccountTx(ctx context.Context, issuer, subject
 			return GoogleLoginResult{}, err
 		}
 	case errors.Is(err, ErrNotFound):
-		ownerID, err := s.insertAccountTx(ctx, tx, email, displayName, digest, "USER", now)
+		ownerID, err := s.insertAccountTx(ctx, tx, email, displayName, digest, "USER", now, nil)
 		if err != nil {
 			return GoogleLoginResult{}, err
 		}

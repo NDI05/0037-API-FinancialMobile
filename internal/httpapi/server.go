@@ -30,6 +30,7 @@ type authInfo struct {
 	OwnerID   string
 	SessionID string
 	Role      string
+	Scope     string
 }
 
 type Server struct {
@@ -88,45 +89,53 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("DELETE /v1/sessions", s.authed(s.logout))
 	mux.Handle("GET /v1/me", s.authed(s.me))
 	mux.Handle("GET /v1/fingerprint-key", s.authed(s.fingerprintKey))
-	mux.Handle("GET /v1/consents", s.authed(s.listConsents))
-	mux.Handle("POST /v1/consents", s.authed(s.appendConsent))
-	mux.Handle("GET /v1/categories", s.authed(s.listCategories))
-	mux.Handle("POST /v1/categories", s.authed(s.createCategory))
-	mux.Handle("GET /v1/categories/{id}", s.authed(s.getCategory))
-	mux.Handle("PATCH /v1/categories/{id}", s.authed(s.updateCategory))
-	mux.Handle("DELETE /v1/categories/{id}", s.authed(s.deleteCategory))
-	mux.Handle("GET /v1/transactions", s.authed(s.listTransactions))
-	mux.Handle("POST /v1/transactions", s.authed(s.createTransaction))
-	mux.Handle("GET /v1/transactions/{id}", s.authed(s.getTransaction))
-	mux.Handle("PATCH /v1/transactions/{id}", s.authed(s.updateTransaction))
-	mux.Handle("DELETE /v1/transactions/{id}", s.authed(s.deleteTransaction))
-	mux.Handle("PUT /v1/summaries/{monthID}", s.authed(s.putSummary))
-	mux.Handle("GET /v1/summaries/{monthID}", s.authed(s.getSummary))
-	mux.Handle("POST /v1/import-jobs", s.authed(s.createImportJob))
-	mux.Handle("GET /v1/import-jobs/{id}", s.authed(s.getImportJob))
-	mux.Handle("POST /v1/import-jobs/{id}/batches", s.authed(s.importBatch))
-	mux.Handle("PATCH /v1/import-jobs/{id}", s.authed(s.finalizeImportJob))
-	mux.Handle("POST /v1/category-jobs", s.authed(s.createCategoryJobs))
-	mux.Handle("GET /v1/category-jobs/{id}", s.authed(s.getCategoryJob))
+	// Onboarding-safe routes: a Google registration session may finish Daftar here but cannot
+	// reach finance, Gmail, AI or deletion routes until the session is upgraded to full.
+	mux.Handle("GET /v1/banks/catalog", s.authed(s.listBankCatalog))
+	mux.Handle("GET /v1/me/banks", s.authed(s.listUserBanks))
+	mux.Handle("POST /v1/me/banks", s.authed(s.addUserBank))
+	mux.Handle("PATCH /v1/me/banks/{bankId}", s.authed(s.updateUserBank))
+	mux.Handle("GET /v1/onboarding/status", s.authed(s.onboardingStatus))
+	mux.Handle("POST /v1/onboarding/complete", s.authed(s.completeOnboarding))
+	mux.Handle("GET /v1/consents", s.authedFull(s.listConsents))
+	mux.Handle("POST /v1/consents", s.authedFull(s.appendConsent))
+	mux.Handle("GET /v1/categories", s.authedFull(s.listCategories))
+	mux.Handle("POST /v1/categories", s.authedFull(s.createCategory))
+	mux.Handle("GET /v1/categories/{id}", s.authedFull(s.getCategory))
+	mux.Handle("PATCH /v1/categories/{id}", s.authedFull(s.updateCategory))
+	mux.Handle("DELETE /v1/categories/{id}", s.authedFull(s.deleteCategory))
+	mux.Handle("GET /v1/transactions", s.authedFull(s.listTransactions))
+	mux.Handle("POST /v1/transactions", s.authedFull(s.createTransaction))
+	mux.Handle("GET /v1/transactions/{id}", s.authedFull(s.getTransaction))
+	mux.Handle("PATCH /v1/transactions/{id}", s.authedFull(s.updateTransaction))
+	mux.Handle("DELETE /v1/transactions/{id}", s.authedFull(s.deleteTransaction))
+	mux.Handle("PUT /v1/summaries/{monthID}", s.authedFull(s.putSummary))
+	mux.Handle("GET /v1/summaries/{monthID}", s.authedFull(s.getSummary))
+	mux.Handle("POST /v1/import-jobs", s.authedFull(s.createImportJob))
+	mux.Handle("GET /v1/import-jobs/{id}", s.authedFull(s.getImportJob))
+	mux.Handle("POST /v1/import-jobs/{id}/batches", s.authedFull(s.importBatch))
+	mux.Handle("PATCH /v1/import-jobs/{id}", s.authedFull(s.finalizeImportJob))
+	mux.Handle("POST /v1/category-jobs", s.authedFull(s.createCategoryJobs))
+	mux.Handle("GET /v1/category-jobs/{id}", s.authedFull(s.getCategoryJob))
 	// Automatic category queue: enqueue is provider-free, drain owns the 2-hour target and the
 	// per-request limit, so a client poll can never become an unbounded Azure call.
-	mux.Handle("POST /v1/category-jobs/enqueue", s.authed(s.enqueueCategoryJobs))
-	mux.Handle("POST /v1/category-jobs/drain", s.authed(s.drainCategoryQueue))
-	mux.Handle("POST /v1/analyses", s.authed(s.createAnalysis))
-	mux.Handle("GET /v1/analyses/{monthID}", s.authed(s.getAnalysis))
-	mux.Handle("POST /v1/deletion-requests", s.authed(s.createDeletion))
-	mux.Handle("GET /v1/deletion-requests/{id}", s.authed(s.getDeletion))
+	mux.Handle("POST /v1/category-jobs/enqueue", s.authedFull(s.enqueueCategoryJobs))
+	mux.Handle("POST /v1/category-jobs/drain", s.authedFull(s.drainCategoryQueue))
+	mux.Handle("POST /v1/analyses", s.authedFull(s.createAnalysis))
+	mux.Handle("GET /v1/analyses/{monthID}", s.authedFull(s.getAnalysis))
+	mux.Handle("POST /v1/deletion-requests", s.authedFull(s.createDeletion))
+	mux.Handle("GET /v1/deletion-requests/{id}", s.authedFull(s.getDeletion))
 	mux.HandleFunc("GET /v1/deletion-receipts/{token}", s.getDeletionReceipt)
-	mux.Handle("POST /v1/gmail/connect/start", s.authed(s.gmailConnectStart))
+	mux.Handle("POST /v1/gmail/connect/start", s.authedFull(s.gmailConnectStart))
 	mux.HandleFunc("GET /v1/gmail/connect/callback", s.gmailConnectCallback)
 	// Development fixture consent pages are always registered but answer 404 unless the fake
 	// provider is active, so production cannot reach them.
 	mux.HandleFunc("GET /v1/gmail/connect/dev/authorize", s.gmailDevAuthorize)
 	mux.HandleFunc("GET /v1/gmail/connect/dev/approve", s.gmailDevApprove)
-	mux.Handle("GET /v1/gmail/dev/stats", s.authed(s.gmailDevStats))
-	mux.Handle("GET /v1/gmail/status", s.authed(s.gmailStatus))
-	mux.Handle("POST /v1/gmail/sync", s.authed(s.gmailSync))
-	mux.Handle("POST /v1/gmail/disconnect", s.authed(s.gmailDisconnect))
+	mux.Handle("GET /v1/gmail/dev/stats", s.authedFull(s.gmailDevStats))
+	mux.Handle("GET /v1/gmail/status", s.authedFull(s.gmailStatus))
+	mux.Handle("POST /v1/gmail/sync", s.authedFull(s.gmailSync))
+	mux.Handle("POST /v1/gmail/disconnect", s.authedFull(s.gmailDisconnect))
 	// The push route exists in the table but answers 404 when no verifier is configured (polling
 	// mode or disabled Gmail), so the contract's "route absent" assertion holds without depending
 	// on startup ordering.
@@ -134,7 +143,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/internal/sweep", s.internalSweep)
 	// Retention surface (CR-005): the public GET lets clients clamp their period picker; the
 	// internal sweep is token-gated and report-only unless deletion is explicitly enabled.
-	mux.Handle("GET /v1/retention", s.authed(s.retentionInfo))
+	mux.Handle("GET /v1/retention", s.authedFull(s.retentionInfo))
 	mux.HandleFunc("POST /v1/internal/retention-sweep", s.internalRetentionSweep)
 	return s.middleware(mux)
 }
@@ -182,6 +191,11 @@ func sanitizedRoute(path string) string {
 	case path == "/v1/internal/retention-sweep":
 		return path
 	case path == "/v1/retention":
+		return path
+	case strings.HasPrefix(path, "/v1/me/banks/"):
+		return "/v1/me/banks/{bankId}"
+	case path == "/v1/banks/catalog" || path == "/v1/me/banks" ||
+		path == "/v1/onboarding/status" || path == "/v1/onboarding/complete":
 		return path
 	case strings.HasPrefix(path, "/v1/transactions/"):
 		return "/v1/transactions/{id}"
@@ -251,6 +265,20 @@ func (s *Server) authed(next http.HandlerFunc) http.Handler {
 	return s.authenticate(next, false)
 }
 
+// authedFull requires a completed-onboarding session. A valid onboarding token gets a stable 403
+// with a safe message instead of being treated as unauthenticated, so the client can resume Daftar.
+func (s *Server) authedFull(next http.HandlerFunc) http.Handler {
+	return s.authed(func(w http.ResponseWriter, r *http.Request) {
+		info, _ := authFrom(r)
+		if info.Scope != auth.ScopeFull {
+			writeError(w, http.StatusForbidden, "onboarding_required",
+				"Finish bank onboarding before using this feature", correlationOf(r))
+			return
+		}
+		next(w, r)
+	})
+}
+
 // authedInactiveAware authenticates without collapsing an inactive account into session_stale, so
 // endpoints that must answer 403 account_inactive (Google link) can do so from the handler.
 func (s *Server) authedInactiveAware(next http.HandlerFunc) http.Handler {
@@ -291,7 +319,12 @@ func (s *Server) authenticate(next http.HandlerFunc, allowInactive bool) http.Ha
 			writeError(w, http.StatusUnauthorized, "session_stale", "Session role changed", correlationOf(r))
 			return
 		}
-		info := authInfo{OwnerID: claims.Subject, SessionID: claims.SID, Role: state.Role}
+		if claims.Scope != state.Scope {
+			writeError(w, http.StatusUnauthorized, "session_stale", "Session scope changed", correlationOf(r))
+			return
+		}
+		info := authInfo{OwnerID: claims.Subject, SessionID: claims.SID, Role: state.Role,
+			Scope: state.Scope}
 		next(w, r.WithContext(context.WithValue(r.Context(), authContextKey, info)))
 	})
 }

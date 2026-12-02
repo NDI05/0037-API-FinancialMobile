@@ -160,7 +160,14 @@ func (s *Server) googleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = s.Store.TouchGoogleIdentity(r.Context(), claims.Issuer, claims.Subject, now)
 	_ = s.Store.TouchAccount(r.Context(), account.OwnerID, now)
-	response, err := s.issueSession(r, account, now)
+	// New Google identities and legacy Google-linked accounts with no completion timestamp stay in
+	// the onboarding scope. Password-backed accounts (including email auto-links) are already
+	// complete, so they log straight into a full session.
+	scope := auth.ScopeFull
+	if account.RegistrationCompletedAt == nil {
+		scope = auth.ScopeOnboarding
+	}
+	response, err := s.issueSession(r, account, scope, now)
 	if err != nil {
 		s.databaseOrInternal(w, r, err)
 		return

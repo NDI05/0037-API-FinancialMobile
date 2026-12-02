@@ -209,7 +209,8 @@ func (s *Store) UpsertSummary(ctx context.Context, ownerID, monthID string, inpu
 	_, err = s.DB.ExecContext(ctx, `INSERT INTO summaries
 		(id, owner_id, month_id, input_revision, coverage, ciphertext, iv, tag, key_version, created_at, updated_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT(owner_id, month_id) DO UPDATE SET input_revision = excluded.input_revision,
+		ON CONFLICT(owner_id, COALESCE(bank_id, ''), month_id) DO UPDATE SET
+			input_revision = excluded.input_revision,
 			coverage = excluded.coverage, ciphertext = excluded.ciphertext, iv = excluded.iv,
 			tag = excluded.tag, key_version = excluded.key_version, updated_at = excluded.updated_at`,
 		NewID("sum"), ownerID, monthID, inputRevision, coverage, sealed.Ciphertext, sealed.IV,

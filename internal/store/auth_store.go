@@ -22,6 +22,7 @@ type AuthSession struct {
 	ID         string
 	OwnerID    string
 	FamilyID   string
+	Scope      string
 	CreatedAt  time.Time
 	ExpiresAt  time.Time
 	RevokedAt  *time.Time
@@ -39,6 +40,7 @@ type RefreshRecord struct {
 	Role             string
 	Status           string
 	AuthVersion      int
+	SessionScope     string
 	SessionRevokedAt *time.Time
 	SessionExpiresAt time.Time
 }
@@ -50,12 +52,17 @@ type RefreshContext struct {
 	Role          string
 }
 
-func (s *Store) CreateAuthSession(ctx context.Context, ownerID, familyID string, now time.Time, ttl time.Duration) (string, error) {
+// CreateAuthSession creates a session row with an explicit scope. Onboarding sessions may only
+// reach the onboarding-safe route set; completing onboarding upgrades the same row to full.
+func (s *Store) CreateAuthSession(ctx context.Context, ownerID, familyID, scope string, now time.Time, ttl time.Duration) (string, error) {
+	if scope != "onboarding" && scope != "full" {
+		return "", fmt.Errorf("invalid session scope")
+	}
 	id := NewID("sess")
 	_, err := s.DB.ExecContext(ctx, `INSERT INTO auth_sessions
-		(id, owner_id, family_id, created_at, last_seen_at, expires_at)
-		VALUES (?, ?, ?, ?, ?, ?)`,
-		id, ownerID, familyID, nowString(now), nowString(now), nowString(now.Add(ttl)))
+		(id, owner_id, family_id, scope, created_at, last_seen_at, expires_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		id, ownerID, familyID, scope, nowString(now), nowString(now), nowString(now.Add(ttl)))
 	return id, err
 }
 
@@ -72,7 +79,7 @@ func (s *Store) InsertRefreshToken(ctx context.Context, id, ownerID, sessionID, 
 func (s *Store) FindRefreshByHash(ctx context.Context, hash string) (RefreshRecord, error) {
 	row := s.DB.QueryRowContext(ctx, `SELECT rt.id, rt.owner_id, rt.session_id, rt.family_id,
 		rt.issued_at, rt.expires_at, rt.revoked_at, u.role, u.status, u.auth_version,
-		s.revoked_at, s.expires_at
+		s.scope, s.revoked_at, s.expires_at
 		FROM refresh_tokens rt
 		JOIN auth_sessions s ON s.id = rt.session_id AND s.owner_id = rt.owner_id
 		JOIN users u ON u.owner_id = rt.owner_id
@@ -82,7 +89,7 @@ func (s *Store) FindRefreshByHash(ctx context.Context, hash string) (RefreshReco
 	var revoked, sessionRevoked sql.NullString
 	err := row.Scan(&record.ID, &record.OwnerID, &record.SessionID, &record.FamilyID,
 		&issued, &expires, &revoked, &record.Role, &record.Status, &record.AuthVersion,
-		&sessionRevoked, &sessionExpires)
+		&record.SessionScope, &sessionRevoked, &sessionExpires)
 	if errors.Is(err, sql.ErrNoRows) {
 		return RefreshRecord{}, ErrNotFound
 	}
@@ -174,19 +181,21 @@ type SessionState struct {
 	Role        string
 	Status      string
 	AuthVersion int
+	Scope       string
 	RevokedAt   *time.Time
 	ExpiresAt   time.Time
 }
 
 func (s *Store) SessionState(ctx context.Context, sessionID, ownerID string) (SessionState, error) {
 	row := s.DB.QueryRowContext(ctx, `SELECT s.owner_id, u.role, u.status, u.auth_version,
-		s.revoked_at, s.expires_at
+		s.scope, s.revoked_at, s.expires_at
 		FROM auth_sessions s JOIN users u ON u.owner_id = s.owner_id
 		WHERE s.id = ? AND s.owner_id = ?`, sessionID, ownerID)
 	var state SessionState
 	var revoked sql.NullString
 	var expires string
-	err := row.Scan(&state.OwnerID, &state.Role, &state.Status, &state.AuthVersion, &revoked, &expires)
+	err := row.Scan(&state.OwnerID, &state.Role, &state.Status, &state.AuthVersion, &state.Scope,
+		&revoked, &expires)
 	if errors.Is(err, sql.ErrNoRows) {
 		return SessionState{}, ErrNotFound
 	}
@@ -273,5 +282,65 @@ func (s *Store) RegisterLoginFailure(ctx context.Context, key string, now time.T
 
 func (s *Store) ClearLoginFailures(ctx context.Context, key string) error {
 	_, err := s.DB.ExecContext(ctx, `DELETE FROM login_attempts WHERE attempt_key = ?`, key)
+	return err
+}
+
+// MarkSessionScope upgrades or downgrades one owned session. Completing onboarding calls this with
+// "full" in the same transaction that stores the banks and the completion timestamp.
+func (s *Store) MarkSessionScope(ctx context.Context, ownerID, sessionID, scope string) error {
+	if scope != "onboarding" && scope != "full" {
+		return fmt.Errorf("invalid session scope")
+	}
+	result, err := s.DB.ExecContext(ctx, `UPDATE auth_sessions SET scope = ?
+		WHERE id = ? AND owner_id = ?`, scope, sessionID, ownerID)
+	if err != nil {
+		return err
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if affected != 1 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (s *Store) SessionScope(ctx context.Context, ownerID, sessionID string) (string, error) {
+	var scope string
+	err := s.DB.QueryRowContext(ctx, `SELECT scope FROM auth_sessions
+		WHERE id = ? AND owner_id = ?`, sessionID, ownerID).Scan(&scope)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	return scope, err
+}
+
+// RegistrationCompleted reports whether onboarding has finished for an owner and, when it has, the
+// timestamp. A missing user is ErrNotFound.
+func (s *Store) RegistrationCompleted(ctx context.Context, ownerID string) (bool, *time.Time, error) {
+	var raw sql.NullString
+	err := s.DB.QueryRowContext(ctx, `SELECT registration_completed_at FROM users
+		WHERE owner_id = ?`, ownerID).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil, ErrNotFound
+	}
+	if err != nil {
+		return false, nil, err
+	}
+	if !raw.Valid {
+		return false, nil, nil
+	}
+	t := parseTime(raw.String)
+	return true, &t, nil
+}
+
+// MarkRegistrationCompleted is the legacy password-login compatibility path: an existing password
+// account that predates onboarding is treated as complete without inventing a bank. It is a no-op
+// when the timestamp is already set.
+func (s *Store) MarkRegistrationCompleted(ctx context.Context, ownerID string, now time.Time) error {
+	_, err := s.DB.ExecContext(ctx, `UPDATE users SET registration_completed_at = COALESCE(
+		registration_completed_at, ?), updated_at = ? WHERE owner_id = ?`,
+		nowString(now), nowString(now), ownerID)
 	return err
 }
