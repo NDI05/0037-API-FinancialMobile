@@ -43,9 +43,6 @@ func registrationCompletedTx(ctx context.Context, tx *sql.Tx, ownerID string) (b
 // everything back, so a bad second selection cannot leave a partial bank list.
 func (s *Store) CompleteOnboarding(ctx context.Context, ownerID, sessionID string,
 	selections []BankSelection, now time.Time) (OnboardingResult, error) {
-	if len(selections) == 0 {
-		return OnboardingResult{}, ErrOnboardingBankRequired
-	}
 	if strings.TrimSpace(sessionID) == "" {
 		return OnboardingResult{}, ErrNotFound
 	}
@@ -75,6 +72,9 @@ func (s *Store) CompleteOnboarding(ctx context.Context, ownerID, sessionID strin
 			return OnboardingResult{}, err
 		}
 		return OnboardingResult{Banks: banks, CompletedAt: *completedAt}, nil
+	}
+	if len(selections) == 0 {
+		return OnboardingResult{}, ErrOnboardingBankRequired
 	}
 
 	prepared := make([]preparedBank, 0, len(selections))
