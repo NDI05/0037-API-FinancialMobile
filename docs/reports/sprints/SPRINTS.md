@@ -127,3 +127,20 @@ Bukti: [`FOLLOWUP_V03_2026-12-03.md`](../evidence/FOLLOWUP_V03_2026-12-03.md).
 | Batas | OAuth Gmail live, FCM/device, Azure, Turso, UAT perangkat, merge/deploy, dan data produksi belum dijalankan. | Menunggu akses/otorisasi. |
 
 Bukti: [`GMAIL_JAGO_FOLLOWUP_2026-12-03.md`](../evidence/GMAIL_JAGO_FOLLOWUP_2026-12-03.md), [`DATA_FOLLOWUP_2026-12-03.md`](../evidence/DATA_FOLLOWUP_2026-12-03.md), dan [Android closure](https://github.com/NDI05/0037_FinancialMobile/blob/main/docs/reports/evidence/ANDROID_CLOSURE_2026-12-03.md).
+
+## Sprint kesiapan backend Android — 3 Desember 2026 WIB
+
+| Area | Hasil | Status |
+| --- | --- | --- |
+| Profil rilis | `APP_ENV=production` wajib Google SSO, menolak password, dan rute password menjawab `404`; runtime produksi diuji. | PASS |
+| Counter DELTA | Impor delta mengisi `seen/imported/duplicate/skipped` pada `gmail_sync_jobs`; replay tetap satu baris. | PASS + tes regresi |
+| Gmail delta | Fake provider: baseline Rp102.500, satu email baru menjadi Rp230.000, replay duplikat tanpa baris baru. | PASS; live BLOCKED `needs_reauth` |
+| Coverage bank | Fixture BRI QRIS/sesama/antarbank + Mandiri BI-FAST: 4 email → Rp310.000; replay 4 duplikat. | PASS fixture; live NOT RUN |
+| Jago TRANSFER | DB uji terisolasi: 1 impor Rp75.000 + 1 skip own-account; QRIS inactive; `032` tetap hold. | PASS uji; live NOT RUN |
+| FCM server | Event setelah commit, durable queue, retry transien, pembatalan permanen, provider ref, payload count-only. | PASS fake/`httptest`; live NOT RUN |
+| OI-25 | Snapshot schema 32 read-only: 1.655 baris, 0 kandidat, 0 perubahan, dua run identik. | PASS |
+| Runtime API | `/openapi.json` 48 path/61 operasi, Swagger UI, auth/onboarding/bank lokal. | PASS lokal |
+| Build | `build`, `vet`, `test ./... -count=1` PASS; tidak ada migrasi baru. | PASS |
+| Batas | URL publik, deploy, Android device UAT, aktivasi Jago, dan data produksi belum dijalankan. | Menunggu otorisasi |
+
+Bukti: [`BACKEND_ANDROID_READINESS_2026-12-03.md`](../evidence/BACKEND_ANDROID_READINESS_2026-12-03.md).
