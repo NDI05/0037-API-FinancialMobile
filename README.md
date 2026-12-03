@@ -11,12 +11,12 @@ Repo backend Go resmi untuk PAM. Kode aplikasi ada di `cmd/` dan `internal/`; do
 
 SRS v0.7 adalah baseline yang sudah dikumpulkan menurut register revisi Android. Register bertanggal 30 November 2026 dan kandidat SRS v0.8 mengumpulkan kebutuhan revisi. Kandidat DOCX/PDF belum berarti revisi itu telah disahkan, dan tidak membuktikan fitur sudah dibuat.
 
-Source Go pada `main` commit `54618f9` masih menjalankan perilaku berikut:
+Branch fitur v0.3 menjalankan perilaku berikut:
 
-- Registrasi email/password tersedia melalui `POST /v1/accounts`; sesi email/password tersedia melalui `POST /v1/sessions`. Google SSO adalah jalur tambahan. Jadi keputusan Google-only dan penghapusan login/daftar password belum diterapkan di backend.
-- Permintaan hapus data masih menggunakan password reauthentication. Verifikasi ulang melalui Google sesuai kebutuhan revisi belum diterapkan.
-- Model transaksi belum memiliki identitas bank pilihan (`bank_id`/`bankId`) pada store/HTTP yang ditinjau. API widget dan pengiriman notifikasi transaksi juga belum tersedia.
-- Sinkronisasi Gmail berjalan dengan polling sebagai default; Pub/Sub tersedia hanya sebagai mode rollback opt-in.
+- Profil rilis (`APP_ENV=production`) mewajibkan `GOOGLE_SSO_ENABLED=true` dan menolak `AUTH_PASSWORD_ENABLED=true`. `POST /v1/accounts` dan `POST /v1/sessions` menjawab `404` pada profil rilis; jalur email/kata sandi hanya tersedia di development/test/UAT untuk kompatibilitas.
+- Penghapusan workspace meminta reautentikasi Google dari identitas yang sama untuk akun tertaut. Fallback password hanya berlaku untuk akun legacy pada profil non-Google-only.
+- Transaksi, ringkasan, dan analisis memiliki dimensi bank pilihan (`bankId`); katalog bank, pengelolaan bank pemilik, coverage impor per bank, dan event notifikasi delta tersedia di backend. Widget Android belum termasuk tahap backend ini.
+- Sinkronisasi Gmail berjalan dengan polling sebagai default; Pub/Sub tersedia hanya sebagai mode rollback opt-in. Transport FCM bersifat opt-in dan tidak mengklaim pengiriman tanpa service account.
 
 Anggap keputusan revisi sebagai **incoming scope** sampai pemilik mengesahkan revisi SRS dan acceptance. Sebelum menyatakan perilaku layanan, cocokkan source, migrasi, test, dan kontrak endpoint yang relevan. Dokumen konsolidasi API v0.4 lama adalah draf review historis, disimpan di [arsip](docs/archive/legacy/API_CONTRACT_v0.4_REVIEW_DRAFT.md); dokumen itu bukan kontrak lengkap runtime saat ini.
 
@@ -70,7 +70,7 @@ set -a; . ./.env; set +a
 
 Gmail memakai Gmail API dengan scope baca saja (`gmail.readonly`). Mode `polling` adalah default dan membaca delta secara berkala selama proses backend berjalan. Backfill memakai jendela maksimum 12 bulan. Sinkron manual menambahkan pekerjaan durable; ia tidak menjalankan impor sinkron di request. Pub/Sub/`users.watch` hanya aktif bila `GMAIL_MODE=push` dan konfigurasi terkait tersedia.
 
-Google SSO memverifikasi ID token dan menerbitkan sesi PAM. Namun endpoint password yang lama masih ada di source; kontrak SSO saat ini tidak berarti backend sudah menjadi Google-only. Perilaku terbaru dan keterbatasan per endpoint tercatat di [kontrak SSO](docs/specifications/contracts/GOOGLE_SSO_CONTRACT.md) dan [kontrak Gmail](docs/specifications/contracts/GMAIL_API_CONTRACT.md).
+Google SSO memverifikasi ID token dan menerbitkan sesi PAM. Profil rilis bersifat Google-only: `APP_ENV=production` menolak konfigurasi tanpa Google SSO dan menolak `AUTH_PASSWORD_ENABLED=true`; rute password lama menjawab `404`. Profil development/test dapat mempertahankan `AUTH_PASSWORD_ENABLED=true` untuk fixture dan UAT. Perilaku terbaru dan keterbatasan per endpoint tercatat di [kontrak SSO](docs/specifications/contracts/GOOGLE_SSO_CONTRACT.md) dan [kontrak Gmail](docs/specifications/contracts/GMAIL_API_CONTRACT.md).
 
 ## Deploy
 

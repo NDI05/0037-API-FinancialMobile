@@ -24,8 +24,11 @@ scp pam-api <user>@<ip>:~/
 ssh <user>@<ip> 'cd free-host && sudo ./bootstrap.sh pam-<ip-dengan-dash>.sslip.io ~/pam-api'
 ```
 
-Domain `*.sslip.io` gratis dan TLS otomatis dari Caddy (Let's Encrypt). Setelah
-env `/etc/pam/pam-api.env` diisi, jalankan:
+Domain `*.sslip.io` gratis dan TLS otomatis dari Caddy (Let's Encrypt). Profil
+`APP_ENV=production` bersifat Google-only: isi `GOOGLE_SSO_ENABLED=true`,
+`GOOGLE_SSO_CLIENT_ID`, dan biarkan `AUTH_PASSWORD_ENABLED=false`. Config menolak
+startup bila password diaktifkan atau Google SSO dimatikan. Setelah env
+`/etc/pam/pam-api.env` diisi, jalankan:
 
 ```bash
 sudo systemctl restart pam-api

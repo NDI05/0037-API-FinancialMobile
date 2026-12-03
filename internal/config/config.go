@@ -34,6 +34,7 @@ type Config struct {
 	LogLevel           string
 	Database           Database
 	InternalSweepToken string
+	Auth               Auth
 	JWT                JWT
 	DataKey            []byte
 	KeyVersion         int
@@ -57,6 +58,13 @@ type FCM struct {
 	Endpoint        string
 	WorkerInterval  time.Duration
 	MaxAttempts     int
+}
+
+// Auth controls which credential paths the running profile exposes. Google SSO is the product
+// path; the legacy email/password routes are a development/UAT compatibility surface and are
+// always disabled in production.
+type Auth struct {
+	PasswordEnabled bool
 }
 
 type Database struct {
@@ -304,6 +312,10 @@ func Load(env map[string]string) (*Config, error) {
 			UnknownCallUSD:  floatValue(env, "UNKNOWN_AI_CALL_COST_USD", 0.001),
 		},
 	}
+	// The legacy password routes are open by default only outside production. A production
+	// profile must use Google SSO; the explicit env value is still parsed so a misconfigured
+	// release fails closed instead of silently keeping the password surface.
+	cfg.Auth.PasswordEnabled = boolValue(env, "AUTH_PASSWORD_ENABLED", cfg.Env != "production")
 	port, err := strconv.Atoi(get(env, "PORT", strconv.Itoa(DefaultPort)))
 	if err != nil || port < 0 || port > 65535 {
 		return nil, fmt.Errorf("PORT must be an integer 0..65535")
@@ -464,6 +476,12 @@ func Load(env map[string]string) (*Config, error) {
 	}
 	if cfg.Env == "production" {
 		problems := []string{}
+		if cfg.Auth.PasswordEnabled {
+			problems = append(problems, "AUTH_PASSWORD_ENABLED must be false in production; use Google SSO")
+		}
+		if !cfg.GoogleSSO.Enabled {
+			problems = append(problems, "GOOGLE_SSO_ENABLED must be true in production; the release profile is Google-only")
+		}
 		if len(rawJWT) < 32 || rawJWT == defaultJWTSecret {
 			problems = append(problems, "JWT_SECRET must be at least 32 bytes and not the development value")
 		}

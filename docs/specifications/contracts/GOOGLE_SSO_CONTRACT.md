@@ -1,6 +1,6 @@
 # Google SSO Contract
 
-> Status source-reviewed 30 November 2026 (`main` `54618f9`): Google SSO endpoints are implemented, while email/password registration, login, and password-based deletion reauthentication remain available. Google-only authentication and Google reauthentication for deletion are incoming product revision requirements; they are not implemented by this contract.
+> Status source-reviewed 3 Desember 2026 (`feat/finance-mobile-v03`): Google SSO endpoints are implemented. Profil rilis sekarang Google-only: `APP_ENV=production` mewajibkan `GOOGLE_SSO_ENABLED=true`, menolak `AUTH_PASSWORD_ENABLED=true`, dan membuat `POST /v1/accounts` serta `POST /v1/sessions` menjawab `404`. Jalur password hanya tersedia di development/test/UAT. Penghapusan workspace memakai reautentikasi Google untuk akun yang tertaut.
 
 
 Google Sign-In untuk Android memakai **ID token** yang diverifikasi backend. Backend tidak pernah
@@ -20,6 +20,18 @@ Setup owner: buat OAuth Client ID bertipe **Web application** di Google Cloud Co
 `GOOGLE_SSO_CLIENT_ID`, isi authorized origin/redirect seperlunya untuk console. Client ID yang sama
 dipakai Android sebagai `serverClientId` saat meminta ID token. Tidak ada secret yang perlu
 disimpan untuk SSO.
+
+### Profil rilis Google-only
+
+| Env | Development/test | Production |
+| --- | --- | --- |
+| `GOOGLE_SSO_ENABLED` | boleh `false` (fixture) | wajib `true` |
+| `AUTH_PASSWORD_ENABLED` | default `true`; boleh `false` | wajib `false` (default) |
+| `POST /v1/accounts`, `POST /v1/sessions` | aktif bila password enabled | `404 not_found` |
+
+`AUTH_PASSWORD_ENABLED=true` pada `APP_ENV=production` ditolak saat startup. Rute password tetap
+terdokumentasi di Swagger untuk profil development, tetapi bukan jalur produk dan tidak boleh
+dipakai Android rilis.
 
 ## Alur nonce
 

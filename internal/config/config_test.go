@@ -13,9 +13,11 @@ func productionEnv() map[string]string {
 	key := sha256.Sum256([]byte("synthetic-production-data-key"))
 	return map[string]string{
 		"APP_ENV": "production", "DATABASE_URL": "file:./data/prod-test.db",
-		"JWT_SECRET":          "synthetic-production-jwt-secret-32-bytes",
-		"REFRESH_PEPPER":      "synthetic-production-refresh-pepper-32",
-		"DATA_ENCRYPTION_KEY": base64.StdEncoding.EncodeToString(key[:]),
+		"JWT_SECRET":           "synthetic-production-jwt-secret-32-bytes",
+		"REFRESH_PEPPER":       "synthetic-production-refresh-pepper-32",
+		"DATA_ENCRYPTION_KEY":  base64.StdEncoding.EncodeToString(key[:]),
+		"GOOGLE_SSO_ENABLED":   "true",
+		"GOOGLE_SSO_CLIENT_ID": "synthetic.apps.googleusercontent.com",
 	}
 }
 
@@ -87,6 +89,47 @@ func TestDevelopmentUsesExplicitDefaultsAndWarns(t *testing.T) {
 	}
 	if cfg.Limits.UnknownCallUSD <= 0 {
 		t.Fatal("unknown provider usage must have a conservative cost")
+	}
+}
+
+func TestReleaseProfileIsGoogleOnly(t *testing.T) {
+	production := productionEnv()
+	cfg, err := Load(production)
+	if err != nil {
+		t.Fatalf("valid production config rejected: %v", err)
+	}
+	if cfg.Auth.PasswordEnabled {
+		t.Fatal("production must disable the legacy password surface by default")
+	}
+	production["AUTH_PASSWORD_ENABLED"] = "true"
+	if _, err := Load(production); err == nil ||
+		!strings.Contains(err.Error(), "AUTH_PASSWORD_ENABLED") {
+		t.Fatalf("production accepted password auth: %v", err)
+	}
+
+	withoutGoogle := productionEnv()
+	delete(withoutGoogle, "GOOGLE_SSO_ENABLED")
+	delete(withoutGoogle, "GOOGLE_SSO_CLIENT_ID")
+	if _, err := Load(withoutGoogle); err == nil ||
+		!strings.Contains(err.Error(), "GOOGLE_SSO_ENABLED") {
+		t.Fatalf("production accepted a profile without Google SSO: %v", err)
+	}
+
+	developmentEnv := map[string]string{"APP_ENV": "development"}
+	development, err := Load(developmentEnv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !development.Auth.PasswordEnabled {
+		t.Fatal("development should keep the password compatibility path")
+	}
+	developmentEnv["AUTH_PASSWORD_ENABLED"] = "false"
+	disabled, err := Load(developmentEnv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if disabled.Auth.PasswordEnabled {
+		t.Fatal("explicit AUTH_PASSWORD_ENABLED=false was ignored")
 	}
 }
 

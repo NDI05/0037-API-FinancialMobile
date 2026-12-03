@@ -39,6 +39,8 @@ DATA_ENCRYPTION_KEY=
 DATA_KEY_VERSION=1
 GOOGLE_SSO_ENABLED=true
 GOOGLE_SSO_CLIENT_ID=
+# Profil rilis Google-only: rute email/kata sandi menjawab 404.
+AUTH_PASSWORD_ENABLED=false
 GMAIL_ENABLED=false
 GMAIL_MODE=polling
 GMAIL_CLIENT_ID=

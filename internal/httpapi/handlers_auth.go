@@ -40,6 +40,17 @@ type sessionResponse struct {
 	GoogleLinked *bool `json:"googleLinked,omitempty"`
 }
 
+// passwordAuthDisabled is the release-profile gate for the legacy email/password surface. The
+// route remains in the generated contract (development Swagger documents it) but answers 404 when
+// the profile disables it, so a production client cannot discover or use a password fallback.
+func (s *Server) passwordAuthDisabled(w http.ResponseWriter, r *http.Request) bool {
+	if s.Config == nil || s.Config.Auth.PasswordEnabled {
+		return false
+	}
+	writeError(w, http.StatusNotFound, "not_found", "Not found", correlationOf(r))
+	return true
+}
+
 type userJSON struct {
 	ID          string `json:"id"`
 	OwnerID     string `json:"ownerId"`
@@ -49,6 +60,9 @@ type userJSON struct {
 }
 
 func (s *Server) register(w http.ResponseWriter, r *http.Request) {
+	if s.passwordAuthDisabled(w, r) {
+		return
+	}
 	var body registerRequest
 	if !decodeJSON(w, r, &body) {
 		return
@@ -96,6 +110,9 @@ type loginRequest struct {
 }
 
 func (s *Server) login(w http.ResponseWriter, r *http.Request) {
+	if s.passwordAuthDisabled(w, r) {
+		return
+	}
 	var body loginRequest
 	if !decodeJSON(w, r, &body) {
 		return

@@ -46,11 +46,13 @@
     "/v1/accounts": {
       "post": {
         "tags": ["Auth"], "operationId": "registerAccount", "security": [],
-        "summary": "Register a password account (legacy path)",
+        "summary": "Register a password account (development/UAT only)",
+        "description": "Legacy compatibility path. Disabled with 404 when AUTH_PASSWORD_ENABLED=false; production always requires Google SSO and disables this route.",
         "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "required": ["email", "password", "displayName"], "properties": {"email": {"type": "string", "format": "email", "example": "synthetic@example.test"}, "password": {"type": "string", "format": "password"}, "displayName": {"type": "string", "example": "Synthetic User"}}}}}},
         "responses": {
           "201": {"description": "Account created", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AuthSession"}}}},
           "400": {"$ref": "#/components/responses/BadRequest"},
+          "404": {"description": "Not found when AUTH_PASSWORD_ENABLED=false (always in production)"},
           "409": {"$ref": "#/components/responses/Conflict"}
         }
       }
@@ -58,11 +60,13 @@
     "/v1/sessions": {
       "post": {
         "tags": ["Auth"], "operationId": "login", "security": [],
-        "summary": "Password login",
+        "summary": "Password login (development/UAT only)",
+        "description": "Legacy compatibility path. Disabled with 404 when AUTH_PASSWORD_ENABLED=false; production always requires Google SSO and disables this route.",
         "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "required": ["email", "password"], "properties": {"email": {"type": "string", "format": "email"}, "password": {"type": "string", "format": "password"}}}}}},
         "responses": {
           "201": {"description": "Session issued", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AuthSession"}}}},
           "401": {"$ref": "#/components/responses/Unauthorized"},
+          "404": {"description": "Not found when AUTH_PASSWORD_ENABLED=false (always in production)"},
           "429": {"$ref": "#/components/responses/TooManyRequests"}
         }
       },
