@@ -21,6 +21,7 @@ import (
 	"github.com/pam/recap/backend-go/internal/gmail"
 	"github.com/pam/recap/backend-go/internal/httpapi"
 	"github.com/pam/recap/backend-go/internal/llm"
+	"github.com/pam/recap/backend-go/internal/push"
 	"github.com/pam/recap/backend-go/internal/store"
 )
 
@@ -142,6 +143,24 @@ func run() error {
 			Log: logger}
 		gmailCoordinator.Start()
 	}
+	// Delta push delivery is a separate opt-in transport. Without FCM configuration the durable
+	// notification_deliveries rows stay PENDING and no delivery success is claimed.
+	var pushCancel context.CancelFunc
+	if cfg.FCM.Enabled {
+		tokenSource, err := push.NewServiceAccountTokenSource(cfg.FCM.CredentialsJSON, nil)
+		if err != nil {
+			return err
+		}
+		sender, err := push.NewFCMSender(cfg.FCM.ProjectID, cfg.FCM.Endpoint, nil, tokenSource)
+		if err != nil {
+			return err
+		}
+		pushContext, cancel := context.WithCancel(context.Background())
+		pushCancel = cancel
+		pushWorker := &push.Worker{Store: storeLayer, Sender: sender, Log: logger,
+			Interval: cfg.FCM.WorkerInterval, MaxAttempts: cfg.FCM.MaxAttempts}
+		go pushWorker.Run(pushContext)
+	}
 	// Durable recovery worker: reclaims jobs whose owning request/process died, applies the
 	// bounded transient-retry policy and sweeps orphaned reservations.
 	worker := httpapi.NewCategoryWorker(api)
@@ -183,6 +202,9 @@ func run() error {
 	// reclaimed by the next process after their lease expires (recovery path, not data loss).
 	if cfg.CategoryLLM.Enabled {
 		worker.Stop()
+	}
+	if pushCancel != nil {
+		pushCancel()
 	}
 	if gmailCoordinator != nil {
 		gmailCoordinator.Stop()

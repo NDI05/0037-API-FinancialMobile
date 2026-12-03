@@ -3,6 +3,7 @@ package config
 import (
 	"crypto/sha256"
 	"encoding/base64"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -315,5 +316,33 @@ func TestGoogleSSODefaultsAndValidation(t *testing.T) {
 		"GOOGLE_SSO_JWKS_URL":  "http://example.test/certs"}
 	if _, err := Load(public); err == nil {
 		t.Fatal("non-loopback http JWKS accepted in development")
+	}
+}
+
+func TestJWTIssuerMatchesEnvExampleAndFCMValidation(t *testing.T) {
+	cfg, err := Load(map[string]string{"APP_ENV": "development"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.JWT.Issuer != "pam-api" {
+		t.Fatalf("default JWT issuer = %q, want pam-api", cfg.JWT.Issuer)
+	}
+	raw, err := os.ReadFile("../../.env.example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), "JWT_ISSUER=pam-api") {
+		t.Fatal(".env.example JWT_ISSUER drifted from the runtime default")
+	}
+	if _, err := Load(map[string]string{"APP_ENV": "development", "FCM_ENABLED": "true"}); err == nil {
+		t.Fatal("FCM enabled without project/credentials was accepted")
+	}
+	fcm, err := Load(map[string]string{"APP_ENV": "development", "FCM_ENABLED": "true",
+		"FCM_PROJECT_ID": "demo", "FCM_CREDENTIALS_JSON": `{"client_email":"a","private_key":"b"}`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fcm.FCM.WorkerInterval != 30*time.Second || fcm.FCM.MaxAttempts != 5 {
+		t.Fatalf("FCM defaults = %+v", fcm.FCM)
 	}
 }

@@ -277,6 +277,141 @@ func (s *Store) NotifyImported(ctx context.Context, ownerID string, transactionI
 	return tx.Commit()
 }
 
+// DueNotificationDelivery is one PENDING/retryable delivery joined with the event count and the
+// decrypted device token. The token exists only in memory for the duration of the send attempt.
+type DueNotificationDelivery struct {
+	OwnerID   string
+	EventID   string
+	DeviceID  string
+	TxCount   int
+	Attempts  int
+	PushToken string
+}
+
+// DueNotificationDeliveries returns deliveries whose retry time has arrived. Only owners whose
+// preference is still enabled and devices that are still registered are eligible, so an opt-out or
+// a revoked install stops delivery without deleting the historical event.
+func (s *Store) DueNotificationDeliveries(ctx context.Context, now time.Time,
+	limit int) ([]DueNotificationDelivery, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 50
+	}
+	rows, err := s.DB.QueryContext(ctx, `SELECT d.owner_id, d.event_id, d.device_id, d.attempts,
+		e.tx_count, dr.push_token_ciphertext, dr.push_token_iv, dr.push_token_tag,
+		dr.push_token_key_version
+		FROM notification_deliveries d
+		JOIN notification_events e ON e.owner_id = d.owner_id AND e.id = d.event_id
+		JOIN device_registrations dr ON dr.owner_id = d.owner_id AND dr.id = d.device_id
+		JOIN notification_preferences p ON p.owner_id = d.owner_id
+		WHERE d.state IN ('PENDING', 'FAILED')
+		  AND (d.next_retry_at IS NULL OR d.next_retry_at <= ?)
+		  AND e.state = 'PENDING'
+		  AND p.enabled = 1
+		  AND dr.revoked_at IS NULL
+		  AND dr.push_token_ciphertext IS NOT NULL
+		ORDER BY COALESCE(d.next_retry_at, ''), d.rowid
+		LIMIT ?`, nowString(now), limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	deliveries := make([]DueNotificationDelivery, 0, limit)
+	for rows.Next() {
+		var delivery DueNotificationDelivery
+		var ciphertext, iv, tag []byte
+		var keyVersion int
+		if err := rows.Scan(&delivery.OwnerID, &delivery.EventID, &delivery.DeviceID,
+			&delivery.Attempts, &delivery.TxCount, &ciphertext, &iv, &tag,
+			&keyVersion); err != nil {
+			return nil, err
+		}
+		token, err := crypto.Open(crypto.Sealed{Ciphertext: ciphertext, IV: iv, Tag: tag,
+			KeyVersion: keyVersion}, s.DataKey, delivery.OwnerID, "push_token")
+		if err != nil {
+			return nil, err
+		}
+		delivery.PushToken = string(token)
+		deliveries = append(deliveries, delivery)
+	}
+	return deliveries, rows.Err()
+}
+
+// MarkNotificationDeliverySent records the provider reference and completes the event when no
+// delivery remains pending.
+func (s *Store) MarkNotificationDeliverySent(ctx context.Context, ownerID, eventID, deviceID,
+	providerRef string, now time.Time) error {
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, `UPDATE notification_deliveries
+		SET state = 'SENT', attempts = attempts + 1, next_retry_at = NULL, sent_at = ?,
+			provider_ref = ?
+		WHERE owner_id = ? AND event_id = ? AND device_id = ?`,
+		nowString(now), nullString(providerRef), ownerID, eventID, deviceID); err != nil {
+		return err
+	}
+	if err := finishNotificationEventTx(ctx, tx, ownerID, eventID); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// MarkNotificationDeliveryFailed schedules a bounded retry, or cancels the delivery when the
+// provider proved the token unusable or the attempt budget is exhausted.
+func (s *Store) MarkNotificationDeliveryFailed(ctx context.Context, ownerID, eventID, deviceID string,
+	retryAt *time.Time, permanent bool, now time.Time) error {
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	state := "FAILED"
+	var next any
+	if retryAt != nil {
+		next = nowString(*retryAt)
+	}
+	if permanent {
+		state = "CANCELLED"
+		next = nil
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE notification_deliveries
+		SET state = ?, attempts = attempts + 1, next_retry_at = ?
+		WHERE owner_id = ? AND event_id = ? AND device_id = ?`,
+		state, next, ownerID, eventID, deviceID); err != nil {
+		return err
+	}
+	if err := finishNotificationEventTx(ctx, tx, ownerID, eventID); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func finishNotificationEventTx(ctx context.Context, tx *sql.Tx, ownerID, eventID string) error {
+	var pending int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM notification_deliveries
+		WHERE owner_id = ? AND event_id = ? AND state IN ('PENDING', 'FAILED')`,
+		ownerID, eventID).Scan(&pending); err != nil {
+		return err
+	}
+	if pending > 0 {
+		return nil
+	}
+	var sent int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM notification_deliveries
+		WHERE owner_id = ? AND event_id = ? AND state = 'SENT'`, ownerID, eventID).Scan(&sent); err != nil {
+		return err
+	}
+	state := "CANCELLED"
+	if sent > 0 {
+		state = "SENT"
+	}
+	_, err := tx.ExecContext(ctx, `UPDATE notification_events SET state = ?
+		WHERE owner_id = ? AND id = ? AND state = 'PENDING'`, state, ownerID, eventID)
+	return err
+}
+
 func uniqueSortedIDs(values []string) []string {
 	seen := make(map[string]bool, len(values))
 	out := make([]string, 0, len(values))

@@ -41,9 +41,22 @@ type Config struct {
 	CategoryLLM        CategoryLLM
 	Gmail              Gmail
 	GoogleSSO          GoogleSSO
+	FCM                FCM
 	Retention          Retention
 	Limits             Limits
 	Warnings           []string
+}
+
+// FCM is the delta-notification delivery transport. It is disabled by default: without a
+// service-account key the backend still persists events and deliveries, but never claims a push
+// was delivered.
+type FCM struct {
+	Enabled         bool
+	ProjectID       string
+	CredentialsJSON string
+	Endpoint        string
+	WorkerInterval  time.Duration
+	MaxAttempts     int
 }
 
 type Database struct {
@@ -263,6 +276,14 @@ func Load(env map[string]string) (*Config, error) {
 			DevFixtureFile:        get(env, "GMAIL_DEV_FIXTURE_FILE", ""),
 			DevScenario:           strings.ToLower(get(env, "GMAIL_DEV_SCENARIO", "normal")),
 		},
+		FCM: FCM{
+			Enabled:         boolValue(env, "FCM_ENABLED", false),
+			ProjectID:       get(env, "FCM_PROJECT_ID", ""),
+			CredentialsJSON: get(env, "FCM_CREDENTIALS_JSON", ""),
+			Endpoint:        get(env, "FCM_ENDPOINT", ""),
+			WorkerInterval:  time.Duration(intValue(env, "FCM_WORKER_INTERVAL_SECONDS", 30)) * time.Second,
+			MaxAttempts:     intValue(env, "FCM_MAX_ATTEMPTS", 5),
+		},
 		GoogleSSO: GoogleSSO{
 			Enabled:  boolValue(env, "GOOGLE_SSO_ENABLED", false),
 			ClientID: get(env, "GOOGLE_SSO_CLIENT_ID", ""),
@@ -390,6 +411,24 @@ func Load(env map[string]string) (*Config, error) {
 		if cfg.Gmail.Mode == "polling" && cfg.Gmail.TopicName != "" {
 			cfg.Warnings = append(cfg.Warnings,
 				"GMAIL_MODE=polling ignores GMAIL_PUBSUB_TOPIC/GMAIL_PUSH_*; set GMAIL_MODE=push to re-enable")
+		}
+	}
+	if cfg.FCM.Enabled {
+		problems := []string{}
+		if strings.TrimSpace(cfg.FCM.ProjectID) == "" {
+			problems = append(problems, "FCM_PROJECT_ID is required when FCM_ENABLED=true")
+		}
+		if strings.TrimSpace(cfg.FCM.CredentialsJSON) == "" {
+			problems = append(problems, "FCM_CREDENTIALS_JSON is required when FCM_ENABLED=true")
+		}
+		if cfg.FCM.WorkerInterval < 5*time.Second || cfg.FCM.WorkerInterval > time.Hour {
+			problems = append(problems, "FCM_WORKER_INTERVAL_SECONDS must be 5..3600")
+		}
+		if cfg.FCM.MaxAttempts < 1 || cfg.FCM.MaxAttempts > 20 {
+			problems = append(problems, "FCM_MAX_ATTEMPTS must be 1..20")
+		}
+		if len(problems) > 0 {
+			return nil, fmt.Errorf("invalid FCM configuration: %s", strings.Join(problems, "; "))
 		}
 	}
 	if cfg.GoogleSSO.Enabled {
