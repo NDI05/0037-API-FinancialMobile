@@ -109,6 +109,113 @@ func TestSourceGateImportsMandiriBIFastAsMandiri(t *testing.T) {
 	}
 }
 
+func TestSourceGateImportsMandiriQRISAsMandiri(t *testing.T) {
+	f := newSyncFixture(t)
+	f.connect(t, "100")
+	setFixtureDomains(t, f.Store, "bank_mandiri", "bankmandiri.co.id.example")
+	const messageID = "mandiri-qris"
+	candidate := candidateForRaw(t, f, loadV03FixtureRaw(t, "mandiri-qris.eml"), messageID)
+	if candidate.Status != "PARSED" {
+		t.Fatalf("candidate = %+v", candidate)
+	}
+	mandiri := userBankID(t, f.Store, f.Owner, "bank_mandiri")
+	if candidate.BankID != mandiri || candidate.MethodCode != store.MethodQRIS ||
+		candidate.AmountMinor != 5_500_000 {
+		t.Fatalf("bank/method/amount = %q/%q/%d", candidate.BankID, candidate.MethodCode,
+			candidate.AmountMinor)
+	}
+	if candidate.ParserVersion != TemplateLivin {
+		t.Fatalf("parser version = %q", candidate.ParserVersion)
+	}
+	// Replaying the same message must not add a second row or double the total.
+	f.Provider.RawByID = map[string]RawMessage{messageID: {
+		ID: messageID, Raw: loadV03FixtureRaw(t, "mandiri-qris.eml")}}
+	gate, err := f.Service.loadSourceGate(context.Background(), f.Owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	connection, err := f.Store.GetGmailConnection(context.Background(), f.Owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for attempt := 0; attempt < 2; attempt++ {
+		if _, err := f.Service.importHistoryMessages(context.Background(), connection, "access-1",
+			gate, store.GmailSyncJob{ID: store.NewID("gsj")}, []string{messageID}, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var count int
+	var total int64
+	if err := f.Store.DB.QueryRow(`SELECT COUNT(*), COALESCE(SUM(amount_minor), 0)
+		FROM transactions WHERE owner_id = ?`, f.Owner).Scan(&count, &total); err != nil {
+		t.Fatal(err)
+	}
+	if count != 1 || total != 5_500_000 {
+		t.Fatalf("QRIS replay rows/total = %d/%d, want 1/5500000", count, total)
+	}
+}
+
+func TestSourceGateImportsBRIQRISAndSameBankOnce(t *testing.T) {
+	cases := []struct {
+		name     string
+		fixture  string
+		method   string
+		amount   int64
+		merchant string
+	}{
+		{"qris", "bri-qris.eml", store.MethodQRIS, 5_500_000, "Toko Contoh"},
+		{"sesama bri", "bri-transfer-sesama.eml", store.MethodTransfer, 9_000_000,
+			"Penerima Contoh"},
+	}
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			f := newSyncFixture(t)
+			f.connect(t, "100")
+			if _, _, err := f.Store.AddUserBank(context.Background(), f.Owner,
+				store.BankSelection{CatalogID: "bank_bri"}); err != nil {
+				t.Fatal(err)
+			}
+			setFixtureDomains(t, f.Store, "bank_bri", "bri.co.id.example")
+			messageID := "bri-" + strings.ReplaceAll(test.name, " ", "-")
+			candidate := candidateForRaw(t, f, loadV03FixtureRaw(t, test.fixture), messageID)
+			if candidate.Status != "PARSED" {
+				t.Fatalf("candidate = %+v", candidate)
+			}
+			bri := userBankID(t, f.Store, f.Owner, "bank_bri")
+			if candidate.BankID != bri || candidate.MethodCode != test.method ||
+				candidate.AmountMinor != test.amount ||
+				candidate.MerchantLabel != test.merchant {
+				t.Fatalf("bank/method/amount/merchant = %q/%q/%d/%q",
+					candidate.BankID, candidate.MethodCode, candidate.AmountMinor,
+					candidate.MerchantLabel)
+			}
+			if candidate.ParserVersion != TemplateBRI {
+				t.Fatalf("parser version = %q", candidate.ParserVersion)
+			}
+			f.Provider.RawByID = map[string]RawMessage{messageID: {
+				ID: messageID, Raw: loadV03FixtureRaw(t, test.fixture)}}
+			gate, err := f.Service.loadSourceGate(context.Background(), f.Owner)
+			if err != nil {
+				t.Fatal(err)
+			}
+			connection, err := f.Store.GetGmailConnection(context.Background(), f.Owner)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for attempt := 0; attempt < 2; attempt++ {
+				if _, err := f.Service.importHistoryMessages(context.Background(), connection,
+					"access-1", gate, store.GmailSyncJob{ID: store.NewID("gsj")},
+					[]string{messageID}, true); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got := f.transactionCount(t); got != 1 {
+				t.Fatalf("replay transactions = %d, want 1", got)
+			}
+		})
+	}
+}
+
 func TestSourceGateImportsBRIInterbankAsBRI(t *testing.T) {
 	f := newSyncFixture(t)
 	f.connect(t, "100")
@@ -196,6 +303,8 @@ func TestSourceGateRejectCases(t *testing.T) {
 			"Refund dana\n" + base, ReasonRefundNotEligible},
 		{"failed", "Pembayaran QRIS Gagal",
 			"Status: Gagal\n" + base, ReasonFailedStatus},
+		{"pending", "Transfer dengan BI Fast Berhasil",
+			"Status: Tertunda\n" + base, ReasonStatusUnproven},
 		{"own account", "Pembayaran Berhasil",
 			"Transfer ke Rekening Sendiri\n" + base, ReasonOwnAccountTransfer},
 		{"unsupported template", "Newsletter",
@@ -618,6 +727,100 @@ func TestSourceGateImportsJagoTransferWhenActiveSourceAndSenderMatch(t *testing.
 	wantEventAt := time.Date(2026, 11, 30, 16, 47, 0, 0, jakarta).UnixMilli()
 	if eventAtMS != wantEventAt {
 		t.Fatalf("eventAt = %d, want WIB timestamp %d", eventAtMS, wantEventAt)
+	}
+}
+
+func TestSourceGateImportsJagoQRISWhenActiveSourceAndSenderMatch(t *testing.T) {
+	f, connection := newActiveJagoFixture(t)
+	selectJagoBank(t, f)
+	// Test-only activation: migration 032 keeps the shared seed inactive.
+	setJagoSourceActive(t, f, store.MethodQRIS, true)
+	const messageID = "synthetic-jago-qris"
+	candidate := candidateForRaw(t, f, loadV03FixtureRaw(t, "jago-qris-success.eml"), messageID)
+	if candidate.Status != "PARSED" {
+		t.Fatalf("candidate = %+v", candidate)
+	}
+	jago := userBankID(t, f.Store, f.Owner, "bank_jago")
+	if candidate.BankID != jago || candidate.MethodCode != store.MethodQRIS ||
+		candidate.AmountMinor != 4_500_000 {
+		t.Fatalf("bank/method/amount = %q/%q/%d", candidate.BankID, candidate.MethodCode,
+			candidate.AmountMinor)
+	}
+	if candidate.Direction != "DEBIT" || candidate.ParserVersion != TemplateJago {
+		t.Fatalf("direction/parser = %q/%q", candidate.Direction, candidate.ParserVersion)
+	}
+	if candidate.Attributes["sourceDomain"] != "jago.com.example" {
+		t.Fatalf("sourceDomain = %#v", candidate.Attributes["sourceDomain"])
+	}
+
+	gate, err := f.Service.loadSourceGate(context.Background(), f.Owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for attempt := 0; attempt < 2; attempt++ {
+		if _, err := f.Service.importHistoryMessages(context.Background(), connection, "access-1",
+			gate, store.GmailSyncJob{ID: store.NewID("gsj")}, []string{messageID}, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := f.transactionCount(t); got != 1 {
+		t.Fatalf("QRIS replay transactions = %d, want 1", got)
+	}
+	var bankID, methodCode string
+	var amount int64
+	if err := f.Store.DB.QueryRow(`SELECT COALESCE(bank_id, ''), COALESCE(method_code, ''),
+		amount_minor FROM transactions WHERE owner_id = ?`, f.Owner).
+		Scan(&bankID, &methodCode, &amount); err != nil {
+		t.Fatal(err)
+	}
+	if bankID != jago || methodCode != store.MethodQRIS || amount != 4_500_000 {
+		t.Fatalf("stored bank=%q method=%q amount=%d", bankID, methodCode, amount)
+	}
+}
+
+func TestSourceGateActiveJagoQRISSourceStillHoldsUnprovenVariants(t *testing.T) {
+	cases := []struct {
+		fixture string
+		reason  string
+	}{
+		{"jago-qr-failed.eml", ReasonFailedStatus},
+		{"jago-qr-explicit-older.eml", ReasonStatusUnproven},
+		{"jago-payment-success-method-unknown.eml", ReasonUnsupportedMethod},
+		{"jago-qris-failed-status.eml", ReasonFailedStatus},
+		{"jago-qris-tip-nonzero.eml", ReasonFeeTotalMismatch},
+		{"jago-qris-foreign-pan.eml", ReasonUnsupportedMethod},
+	}
+	for _, test := range cases {
+		t.Run(test.fixture, func(t *testing.T) {
+			f, connection := newActiveJagoFixture(t)
+			selectJagoBank(t, f)
+			setJagoSourceActive(t, f, store.MethodQRIS, true)
+			messageID := "synthetic-jago-qris-held-" +
+				strings.ReplaceAll(strings.TrimSuffix(test.fixture, ".eml"), "_", "-")
+			candidate := candidateForRaw(t, f, loadV03FixtureRaw(t, test.fixture), messageID)
+			if candidate.Status != "UNRESOLVED" || candidate.Reason != test.reason {
+				t.Fatalf("candidate = %+v, want UNRESOLVED/%s", candidate, test.reason)
+			}
+			gate, err := f.Service.loadSourceGate(context.Background(), f.Owner)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := f.Service.importHistoryMessages(context.Background(), connection, "access-1",
+				gate, store.GmailSyncJob{ID: store.NewID("gsj")}, []string{messageID}, true); err != nil {
+				t.Fatal(err)
+			}
+			if got := f.transactionCount(t); got != 0 {
+				t.Fatalf("held QRIS variant imported %d transactions", got)
+			}
+			var skipped int
+			if err := f.Store.DB.QueryRow(`SELECT COUNT(*) FROM import_skipped WHERE owner_id = ?
+				AND reason_code = ?`, f.Owner, test.reason).Scan(&skipped); err != nil {
+				t.Fatal(err)
+			}
+			if skipped != 1 {
+				t.Fatalf("%s skip rows = %d, want 1", test.reason, skipped)
+			}
+		})
 	}
 }
 

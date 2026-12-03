@@ -14,9 +14,11 @@ import (
 //
 // Audited variants:
 //   - Payment summary: exact payment subject prefix plus the "Transaction Summary" heading. The
-//     legacy explicit-QRIS form names QRIS, but prints no positive status field and has no
-//     QRIS-specific success marker validated. It stays status_unproven. The recent payment form
-//     prints a generic successful status but no method marker, so it stays unsupported_method:
+//     audited issuer table proves QRIS only when it carries the exact label set, a Bank Jago
+//     Customer PAN (NSS 93600542, listed for Bank Jago in Bank Indonesia's public QRIS issuer
+//     register) and the printed status "Successful". The legacy explicit-QRIS form names QRIS but
+//     prints no positive status field, so it stays status_unproven. A successful payment summary
+//     without the audited issuer table has no proven method and stays unsupported_method:
 //     merchant/tip/location fields never imply QRIS.
 //   - Outgoing transfer completion: exact transfer subject prefix plus the exact completion
 //     narrative. That narrative is the validated success marker; the table must still prove
@@ -91,6 +93,9 @@ func ParseJagoNotification(decoded DecodedMessage) ParsedNotification {
 	switch {
 	case strings.HasPrefix(subject, jagoPaymentSubject) &&
 		jagoTemplateLine(lines, jagoTransactionSummary):
+		if table := jagoQRISSummary(lines); table != nil {
+			return parseJagoQRIS(result, table, lines)
+		}
 		return parseJagoPaymentSummary(result, lines, haystack)
 	case strings.HasPrefix(subject, jagoTransferSubject) &&
 		jagoTemplateLine(lines, jagoTransferIncoming):
@@ -121,9 +126,8 @@ func ParseJagoNotification(decoded DecodedMessage) ParsedNotification {
 	}
 }
 
-// parseJagoPaymentSummary handles both audited payment variants. Neither is importable: the legacy
-// explicit-QRIS form has no validated success marker, and the recent generic form has no proven
-// method. The distinction only keeps the reason code precise.
+// parseJagoPaymentSummary records why a payment summary without the audited issuer table is held.
+// A QRIS word alone is not a success marker, and merchant/tip/location fields do not prove QRIS.
 func parseJagoPaymentSummary(result ParsedNotification, lines []string, haystack string) ParsedNotification {
 	fieldReason := parseJagoFields(&result, lines)
 	if qrisPattern.MatchString(haystack) {

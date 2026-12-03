@@ -1,0 +1,7 @@
+From: Jago Fixture <fixture@jago.com.example>
+To: fixture@example.invalid
+Subject: You have made a payment to Toko Contoh
+Content-Type: text/html; charset="utf-8"
+MIME-Version: 1.0
+
+<html><body><h1>Transaction Summary</h1><table><tr><td>From</td></tr><tr><td>Kantong Contoh</td></tr><tr><td>To</td></tr><tr><td>Toko Contoh</td></tr><tr><td>Kota Contoh</td></tr><tr><td>Amount</td></tr><tr><td>Rp45.000</td></tr><tr><td>Transaction Date</td></tr><tr><td>02 December 2026, 16:35 WIB</td></tr><tr><td>Transaction Status</td></tr><tr><td>Successful</td></tr><tr><td>Acquirer Name</td></tr><tr><td>Acquirer Contoh</td></tr><tr><td>Merchant Location</td></tr><tr><td>Lokasi Contoh</td></tr><tr><td>Terminal ID</td></tr><tr><td>TRM-CONTOH-01</td></tr><tr><td>Customer PAN</td></tr><tr><td>9360054200000000000</td></tr><tr><td>Tip Amount</td></tr><tr><td>Rp 0</td></tr></table></body></html>

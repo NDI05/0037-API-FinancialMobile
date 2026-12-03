@@ -54,6 +54,10 @@ var (
 		`\s*[:\-]?\s*(?:rp\.?\s*)?([0-9][0-9.,]*)`)
 	failedMarkerPattern = regexp.MustCompile(`(?i)\b(gagal|tidak berhasil|failed|ditolak|declined|` +
 		`expired|kadaluarsa|dibatalkan|cancelled|canceled|unsuccessful)\b`)
+	// pendingPattern is a rejection-only guard: a notification that says it is still waiting or
+	// processing must never become a posted debit even if the subject already says "Berhasil".
+	pendingPattern = regexp.MustCompile(`(?i)\b(tertunda|pending|menunggu|dalam proses|` +
+		`sedang diproses|processing)\b`)
 	virtualAccountPattern = regexp.MustCompile(`(?i)(\bva\b|virtual account|nomor va|no\.? va)`)
 	topUpPattern          = regexp.MustCompile(`(?i)(top[\s-]?up|isi saldo|isi ulang|pengisian saldo)`)
 	refundPattern         = regexp.MustCompile(`(?i)(\brefund\b|pengembalian dana|dana dikembalikan)`)
@@ -88,6 +92,8 @@ func ineligibleReason(haystack string) string {
 	switch {
 	case failedMarkerPattern.MatchString(haystack):
 		return ReasonFailedStatus
+	case pendingPattern.MatchString(haystack):
+		return ReasonStatusUnproven
 	case virtualAccountPattern.MatchString(haystack):
 		return ReasonVANotEligible
 	case topUpPattern.MatchString(haystack):

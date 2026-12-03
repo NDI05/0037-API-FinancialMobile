@@ -56,6 +56,19 @@ func TestV03FixtureParsers(t *testing.T) {
 			direction: "DEBIT",
 		},
 		{
+			name:      "mandiri-qris.eml",
+			parse:     ParseLivinNotification,
+			status:    "PARSED",
+			method:    store.MethodQRIS,
+			amount:    5_500_000,
+			fee:       0,
+			total:     5_500_000,
+			eventAt:   time.Date(2026, 11, 12, 15, 1, 0, 0, jakarta),
+			merchant:  "Toko Contoh",
+			reference: "900000000005",
+			direction: "DEBIT",
+		},
+		{
 			name:      "bri-qris.eml",
 			parse:     ParseBRINotification,
 			status:    "PARSED",
@@ -138,6 +151,50 @@ func TestV03FixtureParsers(t *testing.T) {
 			status:    "UNRESOLVED",
 			reason:    ReasonFailedStatus,
 			method:    "",
+			direction: "DEBIT",
+		},
+		{
+			// Audited issuer table plus Bank Jago NSS prefix and exact successful status is the
+			// only payment shape that proves QRIS.
+			name:      "jago-qris-success.eml",
+			parse:     ParseJagoNotification,
+			status:    "PARSED",
+			method:    store.MethodQRIS,
+			amount:    4_500_000,
+			fee:       0,
+			total:     0,
+			eventAt:   time.Date(2026, 12, 2, 16, 35, 0, 0, jakarta),
+			merchant:  "Toko Contoh",
+			direction: "DEBIT",
+		},
+		{
+			// The issuer table is complete but prints a failed status: the failed marker wins.
+			name:      "jago-qris-failed-status.eml",
+			parse:     ParseJagoNotification,
+			status:    "UNRESOLVED",
+			reason:    ReasonFailedStatus,
+			method:    store.MethodQRIS,
+			direction: "DEBIT",
+		},
+		{
+			// A non-zero tip cannot be reconciled to Amount without a printed total.
+			name:      "jago-qris-tip-nonzero.eml",
+			parse:     ParseJagoNotification,
+			status:    "UNRESOLVED",
+			reason:    ReasonFeeTotalMismatch,
+			method:    store.MethodQRIS,
+			direction: "DEBIT",
+		},
+		{
+			// The label set alone does not prove Bank Jago QRIS: a foreign NSS stays ambiguous.
+			name:      "jago-qris-foreign-pan.eml",
+			parse:     ParseJagoNotification,
+			status:    "UNRESOLVED",
+			reason:    ReasonUnsupportedMethod,
+			method:    "",
+			amount:    4_500_000,
+			eventAt:   time.Date(2026, 12, 2, 16, 35, 0, 0, jakarta),
+			merchant:  "Toko Contoh",
 			direction: "DEBIT",
 		},
 		{
