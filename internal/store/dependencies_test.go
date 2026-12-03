@@ -115,6 +115,14 @@ func TestPerBankCoverageDistinguishesManualOnlyBanks(t *testing.T) {
 		account.OwnerID, monthID, now.Format(time.RFC3339), now.Format(time.RFC3339)); err != nil {
 		t.Fatal(err)
 	}
+	// Coverage is per bank now: the job must record which bank it actually scanned.
+	if _, err := s.DB.ExecContext(ctx, `INSERT INTO import_job_banks
+		(owner_id, job_id, bank_id, state, matched_count, imported_count, duplicate_count,
+		 skipped_count, unresolved_count, updated_at)
+		VALUES (?, 'job_complete', ?, 'COMPLETE', 0, 0, 0, 0, 0, ?)`,
+		account.OwnerID, mandiri.BankID, now.Format(time.RFC3339)); err != nil {
+		t.Fatal(err)
+	}
 	completed, err := s.ComputeSummaryForBank(ctx, account.OwnerID, monthID, mandiri.BankID, now)
 	if err != nil {
 		t.Fatal(err)

@@ -71,6 +71,26 @@ func newSourceGate(sources []store.OwnerImportSource) *sourceGate {
 
 func (g *sourceGate) eligible() bool { return g != nil && len(g.queryDomains) > 0 }
 
+// bankIDs returns the distinct selected owner banks with at least one active source. It is the
+// scan scope recorded on the import job so coverage can be reported per bank.
+func (g *sourceGate) bankIDs() []string {
+	if g == nil {
+		return nil
+	}
+	seen := map[string]bool{}
+	ids := make([]string, 0, len(g.byDomain))
+	for _, sources := range g.byDomain {
+		for _, source := range sources {
+			if source.Active && source.BankID != "" && !seen[source.BankID] {
+				seen[source.BankID] = true
+				ids = append(ids, source.BankID)
+			}
+		}
+	}
+	sort.Strings(ids)
+	return ids
+}
+
 // queryFilter is the verified-sender half of every Gmail search. It contains only domains that are
 // active and linked to a selected bank, so a Jago sender or an unselected bank never enters the
 // query at all.

@@ -433,6 +433,13 @@ func (s *Service) importMonthPages(ctx context.Context, connection store.GmailCo
 	if err != nil {
 		return pageProgress{}, err
 	}
+	scanBanks := gate.bankIDs()
+	if err := s.Store.TrackImportJobBanks(ctx, connection.OwnerID, importJob.ID, scanBanks,
+		now); err != nil {
+		s.finalizeMonthJob(ctx, connection.OwnerID, importJob.ID, pageProgress{}, "FAILED",
+			"bank_scope_failed")
+		return pageProgress{}, err
+	}
 	// A resumed run starts at page ordinal zero with a different page token; folding the token into
 	// the batch key keeps ImportBatch replay detection from comparing two different pages.
 	prefix = prefix + ":" + shortTokenHash(startToken)
@@ -466,7 +473,8 @@ func (s *Service) importMonthPages(ctx context.Context, connection store.GmailCo
 				jobID := importJob.ID
 				batchKey := fmt.Sprintf("%s:p%d", prefix, pages)
 				if target != month {
-					jobID, err = s.extraImportJob(ctx, connection.OwnerID, target, extraJobs, now)
+					jobID, err = s.extraImportJob(ctx, connection.OwnerID, target, extraJobs,
+						scanBanks, now)
 					if err != nil {
 						s.finalizeMonthJob(ctx, connection.OwnerID, importJob.ID, progress, "PARTIAL", "import_failed")
 						return pageProgress{}, err
@@ -590,12 +598,15 @@ func routePlacements(placements []candidatePlacement, scanningMonth string,
 // extraImportJob keeps one ad-hoc import job per routed month for the duration of a scan, so the
 // backfill state of the scanning month stays independent from the late-arrival imports.
 func (s *Service) extraImportJob(ctx context.Context, ownerID, month string,
-	cache map[string]string, now time.Time) (string, error) {
+	cache map[string]string, bankIDs []string, now time.Time) (string, error) {
 	if id, ok := cache[month]; ok {
 		return id, nil
 	}
 	job, err := s.Store.CreateImportJob(ctx, ownerID, month, ImportJobTemplateVersion, now)
 	if err != nil {
+		return "", err
+	}
+	if err := s.Store.TrackImportJobBanks(ctx, ownerID, job.ID, bankIDs, now); err != nil {
 		return "", err
 	}
 	cache[month] = job.ID
@@ -713,6 +724,12 @@ func (s *Service) importHistoryMessages(ctx context.Context, connection store.Gm
 		importJob, err := s.Store.CreateImportJob(ctx, connection.OwnerID, month,
 			ImportJobTemplateVersion, now)
 		if err != nil {
+			return err
+		}
+		if err := s.Store.TrackImportJobBanks(ctx, connection.OwnerID, importJob.ID,
+			gate.bankIDs(), now); err != nil {
+			s.finalizeMonthJob(ctx, connection.OwnerID, importJob.ID, pageProgress{}, "FAILED",
+				"bank_scope_failed")
 			return err
 		}
 		seen := 0

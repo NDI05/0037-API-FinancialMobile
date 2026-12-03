@@ -74,8 +74,8 @@ func TestBankCatalogSearchCaseInsensitiveAndImportSupport(t *testing.T) {
 		t.Fatalf("jago search = %#v", items)
 	}
 	if !items[0].ImportSupport.Manual || items[0].ImportSupport.QRIS ||
-		items[0].ImportSupport.Transfer || items[0].ImportSupport.BIFast {
-		t.Fatalf("jago must stay manual-only while fixtures are ambiguous: %#v",
+		!items[0].ImportSupport.Transfer || items[0].ImportSupport.BIFast {
+		t.Fatalf("jago support must be manual+TRANSFER with QRIS held: %#v",
 			items[0].ImportSupport)
 	}
 

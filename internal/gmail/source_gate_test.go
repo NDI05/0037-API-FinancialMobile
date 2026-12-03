@@ -157,6 +157,9 @@ func TestSourceGateRejectsInactiveSourceAndUnselectedBank(t *testing.T) {
 			t.Fatal(err)
 		}
 		setFixtureDomains(t, f.Store, "bank_jago", "jago.com.example")
+		// Migration 031 activates the audited Jago TRANSFER variant. This subtest is about the
+		// inactive-source rejection path, so hold every Jago source explicitly.
+		setJagoSourceActive(t, f, store.MethodTransfer, false)
 		candidate := candidateForRaw(t, f, loadV03FixtureRaw(t, "jago-payment.eml"), "jago-pay")
 		if candidate.Status != "UNRESOLVED" || candidate.Reason != ReasonInactiveSource {
 			t.Fatalf("inactive Jago = %+v", candidate)
@@ -291,6 +294,9 @@ func TestNoEligibleSourceDoesNotScan(t *testing.T) {
 				store.BankSelection{CatalogID: "bank_jago"}); err != nil {
 				t.Fatal(err)
 			}
+			// The audited transfer source is active by default after migration 031. This case
+			// needs a deliberately inactive Jago so the scan must not start.
+			setJagoSourceActive(t, f, store.MethodTransfer, false)
 		}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -325,6 +331,9 @@ func TestBackfillAndDeltaShareTheSourceGate(t *testing.T) {
 		t.Fatal(err)
 	}
 	setFixtureDomains(t, f.Store, "bank_jago", "jago.com.example")
+	// Keep both Jago sources inactive: this test proves backfill and delta share the same source
+	// gate, not the Jago template semantics.
+	setJagoSourceActive(t, f, store.MethodTransfer, false)
 	jagoRaw := loadV03FixtureRaw(t, "jago-payment.eml")
 
 	f.Provider.Pages = []MessageList{{Messages: []MessageRef{{ID: "jago-b"}}}}

@@ -206,7 +206,27 @@ func (s *Store) coverage(ctx context.Context, ownerID, monthID, bankID string,
 	if activeSources == 0 {
 		return manualCoverage(transactionCount), nil
 	}
-	return s.importCoverage(ctx, ownerID, monthID, transactionCount)
+	return s.bankImportCoverage(ctx, ownerID, monthID, bankID, transactionCount)
+}
+
+// bankImportCoverage reports the latest job that actually scanned this bank. A legacy job without
+// import_job_banks rows falls back to manual coverage instead of inheriting another bank's state.
+func (s *Store) bankImportCoverage(ctx context.Context, ownerID, monthID, bankID string,
+	transactionCount int) (string, error) {
+	row := s.DB.QueryRowContext(ctx, `SELECT jb.state
+		FROM import_job_banks jb
+		JOIN import_jobs j ON j.owner_id = jb.owner_id AND j.id = jb.job_id
+		WHERE jb.owner_id = ? AND jb.bank_id = ? AND j.month_id = ?
+		ORDER BY j.started_at DESC, j.rowid DESC LIMIT 1`,
+		ownerID, bankID, monthID)
+	var state string
+	if err := row.Scan(&state); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return manualCoverage(transactionCount), nil
+		}
+		return "", err
+	}
+	return coverageFromState(state, transactionCount), nil
 }
 
 func manualCoverage(transactionCount int) string {
@@ -228,21 +248,25 @@ func (s *Store) importCoverage(ctx context.Context, ownerID, monthID string,
 		}
 		return "", err
 	}
+	return coverageFromState(state, transactionCount), nil
+}
+
+func coverageFromState(state string, transactionCount int) string {
 	switch state {
 	case "COMPLETE":
 		if transactionCount > 0 {
-			return "COMPLETE", nil
+			return "COMPLETE"
 		}
-		return "EMPTY", nil
+		return "EMPTY"
 	case "EMPTY":
-		return "EMPTY", nil
+		return "EMPTY"
 	case "FAILED", "PERMISSION_REQUIRED":
 		if transactionCount > 0 {
-			return "PARTIAL", nil
+			return "PARTIAL"
 		}
-		return "FAILED", nil
+		return "FAILED"
 	default:
-		return "PARTIAL", nil
+		return "PARTIAL"
 	}
 }
 
