@@ -88,7 +88,8 @@ func (s *Server) createAnalysis(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusConflict, "consent_required", "AI consent changed while the analysis was running", correlationOf(r))
 			return
 		}
-		dependencyHash, currentRevision, depErr := s.Store.DependencyHash(r.Context(), info.OwnerID, body.MonthID)
+		dependencyHash, currentRevision, depErr := s.Store.DependencyHash(r.Context(), info.OwnerID,
+			body.MonthID, bankID)
 		if depErr != nil {
 			s.databaseOrInternal(w, r, depErr)
 			return
@@ -260,7 +261,8 @@ func (s *Server) getAnalysis(w http.ResponseWriter, r *http.Request) {
 		s.mapWriteError(w, r, err)
 		return
 	}
-	dependencyHash, currentRevision, err := s.Store.DependencyHash(r.Context(), info.OwnerID, monthID)
+	dependencyHash, currentRevision, err := s.Store.DependencyHash(r.Context(), info.OwnerID,
+		monthID, bankID)
 	if err != nil {
 		s.databaseOrInternal(w, r, err)
 		return

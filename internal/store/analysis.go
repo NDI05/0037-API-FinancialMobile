@@ -149,7 +149,7 @@ func (s *Store) InsertAnalysisGuarded(ctx context.Context, input AnalysisFinaliz
 	if pending > 0 {
 		return AnalysisRecord{}, ErrDeletionInProgress
 	}
-	dependencies, err := dependenciesFor(ctx, tx, input.OwnerID, input.MonthID)
+	dependencies, err := dependenciesFor(ctx, tx, input.OwnerID, input.MonthID, input.BankID)
 	if err != nil {
 		return AnalysisRecord{}, err
 	}

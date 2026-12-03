@@ -562,3 +562,56 @@ func TestOnboardingStatusReportsRequired(t *testing.T) {
 		t.Fatalf("missing owner status err = %v", err)
 	}
 }
+
+// OI-33: a bank referenced by a transaction may be archived without rewriting history, a custom
+// "Bank Lain" name stays editable, and the last active bank cannot be archived.
+func TestOI33ArchiveKeepsReferencedHistoryAndCustomRename(t *testing.T) {
+	s, ctx := newSSOStore(t)
+	now := time.Now().UTC()
+	account, err := s.CreateAccount(ctx, "oi33@example.test", "OI-33", testBankDigest(), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	custom, _, err := s.AddUserBank(ctx, account.OwnerID,
+		BankSelection{CustomName: "Koperasi Lama"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mandiri, _, err := s.AddUserBank(ctx, account.OwnerID, BankSelection{CatalogID: "bank_mandiri"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx, err := s.CreateTransaction(ctx, account.OwnerID, TransactionInput{
+		Direction: "DEBIT", Source: "MANUAL", BankID: custom.BankID, AmountMinor: 4_500_000,
+		EventAt: now, Description: "riwayat koperasi",
+	}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	renamed, err := s.UpdateUserBank(ctx, account.OwnerID, custom.BankID,
+		stringPtr("Koperasi Baru"), nil)
+	if err != nil || renamed.DisplayName != "Koperasi Baru" {
+		t.Fatalf("rename = %#v err=%v", renamed, err)
+	}
+	archived, err := s.UpdateUserBank(ctx, account.OwnerID, custom.BankID, nil, boolPtr(true))
+	if err != nil || archived.ArchivedAt == nil {
+		t.Fatalf("archive referenced bank = %#v err=%v", archived, err)
+	}
+	history, err := s.GetTransaction(ctx, account.OwnerID, tx.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if history.BankID != custom.BankID || history.AmountMinor != 4_500_000 {
+		t.Fatalf("history rewritten: %#v", history)
+	}
+	summary, err := s.ComputeSummaryForBank(ctx, account.OwnerID, monthIDFor(now),
+		custom.BankID, now)
+	if err != nil || summary.TransactionCount != 1 || summary.GrossOutflowMinor != 4_500_000 {
+		t.Fatalf("archived bank summary = %+v err=%v", summary, err)
+	}
+	// Mandiri is now the last active bank.
+	if _, err := s.UpdateUserBank(ctx, account.OwnerID, mandiri.BankID, nil,
+		boolPtr(true)); !errors.Is(err, ErrLastActiveBank) {
+		t.Fatalf("last active bank archive err = %v", err)
+	}
+}

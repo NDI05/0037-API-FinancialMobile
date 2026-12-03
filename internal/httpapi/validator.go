@@ -230,12 +230,5 @@ func allowedAmounts(payload analysis.Payload) map[int64]bool {
 		add(payload.PriorMonth.ExpenseMinor)
 		add(payload.PriorMonth.IncomeMinor)
 	}
-	if payload.Plan != nil {
-		add(payload.Plan.ExpectedIncomeMinor)
-		add(payload.Plan.PlannedSavingsMinor)
-		for _, total := range payload.Plan.CategoryLimitTotals {
-			add(total.AmountMinor)
-		}
-	}
 	return allowed
 }

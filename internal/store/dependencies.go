@@ -7,26 +7,37 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"strings"
 )
 
 // SnapshotDependencies is the minimum state identity needed to prove an analysis payload is still
-// current. The hash covers the target and prior month revisions, category revisions/kinds, budget
-// revision and limits, and the latest import coverage record. The payload hash alone is not enough.
+// current. The hash covers the target and prior month revisions, category revisions/kinds, the
+// bank coverage identity, and the latest import coverage records. The payload hash alone is not
+// enough. Budget is retired from v0.3 and deliberately absent: a legacy budget row can no longer
+// invalidate an analysis.
 type SnapshotDependencies struct {
+	BankID         string
 	TargetRevision int
 	PriorRevision  int
 	CategoriesHash string
-	BudgetHash     string
 	CoverageHash   string
 	Hash           string
 }
 
-func (s *Store) SnapshotDependencies(ctx context.Context, ownerID, monthID string) (SnapshotDependencies, error) {
-	return dependenciesFor(ctx, s.DB, ownerID, monthID)
+func (s *Store) SnapshotDependencies(ctx context.Context, ownerID, monthID,
+	bankID string) (SnapshotDependencies, error) {
+	bankID = strings.TrimSpace(bankID)
+	if bankID != "" {
+		if err := s.ensureOwnerBank(ctx, ownerID, bankID); err != nil {
+			return SnapshotDependencies{}, err
+		}
+	}
+	return dependenciesFor(ctx, s.DB, ownerID, monthID, bankID)
 }
 
-func (s *Store) DependencyHash(ctx context.Context, ownerID, monthID string) (string, int, error) {
-	deps, err := s.SnapshotDependencies(ctx, ownerID, monthID)
+func (s *Store) DependencyHash(ctx context.Context, ownerID, monthID,
+	bankID string) (string, int, error) {
+	deps, err := s.SnapshotDependencies(ctx, ownerID, monthID, bankID)
 	if err != nil {
 		return "", 0, err
 	}
@@ -38,7 +49,8 @@ type queryer interface {
 	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 }
 
-func dependenciesFor(ctx context.Context, q queryer, ownerID, monthID string) (SnapshotDependencies, error) {
+func dependenciesFor(ctx context.Context, q queryer, ownerID, monthID,
+	bankID string) (SnapshotDependencies, error) {
 	previousID := PreviousMonthID(monthID)
 	targetRev, err := revisionFor(ctx, q, ownerID, monthID)
 	if err != nil {
@@ -54,44 +66,8 @@ func dependenciesFor(ctx context.Context, q queryer, ownerID, monthID string) (S
 	if err != nil {
 		return SnapshotDependencies{}, err
 	}
-	var budget stringsBuilder
-	rows, err := q.QueryContext(ctx, `SELECT id, revision, expected_income_minor, planned_savings_minor
-		FROM budget_plans WHERE owner_id = ? AND month_id = ?`, ownerID, monthID)
+	bankScope, err := bankCoverageIdentity(ctx, q, ownerID, bankID)
 	if err != nil {
-		return SnapshotDependencies{}, err
-	}
-	for rows.Next() {
-		var id string
-		var revision int
-		var expected, savings int64
-		if err := rows.Scan(&id, &revision, &expected, &savings); err != nil {
-			rows.Close()
-			return SnapshotDependencies{}, err
-		}
-		budget.WriteString(fmt.Sprintf("%s|%d|%d|%d;", id, revision, expected, savings))
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return SnapshotDependencies{}, err
-	}
-	limitRows, err := q.QueryContext(ctx, `SELECT bl.category_id, bl.amount_minor
-		FROM budget_limits bl JOIN budget_plans bp
-		  ON bp.owner_id = bl.owner_id AND bp.id = bl.plan_id
-		WHERE bl.owner_id = ? AND bp.month_id = ? ORDER BY bl.category_id`, ownerID, monthID)
-	if err != nil {
-		return SnapshotDependencies{}, err
-	}
-	for limitRows.Next() {
-		var categoryID string
-		var amount int64
-		if err := limitRows.Scan(&categoryID, &amount); err != nil {
-			limitRows.Close()
-			return SnapshotDependencies{}, err
-		}
-		budget.WriteString(fmt.Sprintf("L%s|%d;", categoryID, amount))
-	}
-	limitRows.Close()
-	if err := limitRows.Err(); err != nil {
 		return SnapshotDependencies{}, err
 	}
 	coverageRows, err := q.QueryContext(ctx, `SELECT id, state, pages_processed, matched_count,
@@ -117,15 +93,87 @@ func dependenciesFor(ctx context.Context, q queryer, ownerID, monthID string) (S
 	if err := coverageRows.Err(); err != nil {
 		return SnapshotDependencies{}, err
 	}
+	coverageIdentity := bankScope + "|" + coverage.String()
 	deps := SnapshotDependencies{
-		TargetRevision: targetRev, PriorRevision: priorRev,
+		BankID: bankID, TargetRevision: targetRev, PriorRevision: priorRev,
 		CategoriesHash: hashText(joinStrings(categories)),
-		BudgetHash:     hashText(budget.String()),
-		CoverageHash:   hashText(coverage.String()),
+		CoverageHash:   hashText(coverageIdentity),
 	}
-	deps.Hash = hashText(fmt.Sprintf("target:%d|prior:%d|categories:%s|budget:%s|coverage:%s",
-		deps.TargetRevision, deps.PriorRevision, deps.CategoriesHash, deps.BudgetHash, deps.CoverageHash))
+	deps.Hash = hashText(fmt.Sprintf("bank:%s|target:%d|prior:%d|categories:%s|coverage:%s",
+		deps.BankID, deps.TargetRevision, deps.PriorRevision, deps.CategoriesHash,
+		deps.CoverageHash))
 	return deps, nil
+}
+
+// bankCoverageIdentity pins the bank scope to its selected catalog, lifecycle state and the
+// reviewed import sources for that catalog. A per-bank analysis therefore cannot reuse a cached
+// result after the bank is archived, renamed, or its source allowlist changes. An empty bankID
+// keeps the legacy all-banks identity but still covers every selected bank.
+func bankCoverageIdentity(ctx context.Context, q queryer, ownerID, bankID string) (string, error) {
+	var identity stringsBuilder
+	if bankID != "" {
+		var catalogID, stableCode, label, archived string
+		err := q.QueryRowContext(ctx, `SELECT COALESCE(ub.catalog_id, ''), COALESCE(bc.stable_code, ''),
+			ub.label_snapshot, COALESCE(ub.archived_at, '')
+			FROM user_banks ub LEFT JOIN bank_catalog bc ON bc.id = ub.catalog_id
+			WHERE ub.owner_id = ? AND ub.bank_id = ?`, ownerID, bankID).Scan(
+			&catalogID, &stableCode, &label, &archived)
+		if err != nil {
+			return "", err
+		}
+		identity.WriteString(fmt.Sprintf("B%s|%s|%s|%s|%s;", bankID, catalogID, stableCode, label,
+			archived))
+		if catalogID != "" {
+			if err := appendSourceIdentity(ctx, q, &identity, `WHERE catalog_id = ?`, catalogID); err != nil {
+				return "", err
+			}
+		}
+		return identity.String(), nil
+	}
+	rows, err := q.QueryContext(ctx, `SELECT ub.bank_id, COALESCE(ub.catalog_id, ''),
+		COALESCE(bc.stable_code, ''), ub.label_snapshot, COALESCE(ub.archived_at, '')
+		FROM user_banks ub LEFT JOIN bank_catalog bc ON bc.id = ub.catalog_id
+		WHERE ub.owner_id = ? ORDER BY ub.bank_id`, ownerID)
+	if err != nil {
+		return "", err
+	}
+	for rows.Next() {
+		var id, catalogID, stableCode, label, archived string
+		if err := rows.Scan(&id, &catalogID, &stableCode, &label, &archived); err != nil {
+			rows.Close()
+			return "", err
+		}
+		identity.WriteString(fmt.Sprintf("B%s|%s|%s|%s|%s;", id, catalogID, stableCode, label,
+			archived))
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return "", err
+	}
+	if err := appendSourceIdentity(ctx, q, &identity, `WHERE catalog_id IN (
+		SELECT catalog_id FROM user_banks WHERE owner_id = ? AND catalog_id IS NOT NULL)`, ownerID); err != nil {
+		return "", err
+	}
+	return identity.String(), nil
+}
+
+func appendSourceIdentity(ctx context.Context, q queryer, identity *stringsBuilder, filter string,
+	arg any) error {
+	rows, err := q.QueryContext(ctx, `SELECT id, catalog_id, method_code, template_version, active
+		FROM bank_import_sources `+filter+` ORDER BY id`, arg)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id, catalogID, method, template string
+		var active int
+		if err := rows.Scan(&id, &catalogID, &method, &template, &active); err != nil {
+			return err
+		}
+		identity.WriteString(fmt.Sprintf("S%s|%s|%s|%s|%d;", id, catalogID, method, template, active))
+	}
+	return rows.Err()
 }
 
 func revisionFor(ctx context.Context, q queryer, ownerID, monthID string) (int, error) {

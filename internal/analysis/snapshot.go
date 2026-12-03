@@ -35,12 +35,6 @@ type PriorMonth struct {
 	IncomeMinor  int64  `json:"incomeMinor"`
 }
 
-type PlanSummary struct {
-	ExpectedIncomeMinor int64           `json:"expectedIncomeMinor"`
-	PlannedSavingsMinor int64           `json:"plannedSavingsMinor"`
-	CategoryLimitTotals []CategoryTotal `json:"categoryLimitTotals"`
-}
-
 type Payload struct {
 	SchemaVersion          int             `json:"schemaVersion"`
 	MonthID                string          `json:"monthId"`
@@ -57,7 +51,6 @@ type Payload struct {
 	NonIDRExcludedCount    int             `json:"nonIdrExcludedCount"`
 	CategoryTotals         []CategoryTotal `json:"categoryTotals"`
 	PriorMonth             *PriorMonth     `json:"priorMonth"`
-	Plan                   *PlanSummary    `json:"plan"`
 }
 
 type Snapshot struct {
@@ -76,7 +69,7 @@ var ErrSnapshotUnstable = errors.New("snapshot dependencies changed while readin
 // open during the provider call.
 func BuildConsistent(ctx context.Context, s *store.Store, ownerID, monthID, bankID string) (Snapshot, error) {
 	for attempt := 0; attempt < 3; attempt++ {
-		before, err := s.SnapshotDependencies(ctx, ownerID, monthID)
+		before, err := s.SnapshotDependencies(ctx, ownerID, monthID, bankID)
 		if err != nil {
 			return Snapshot{}, err
 		}
@@ -84,7 +77,7 @@ func BuildConsistent(ctx context.Context, s *store.Store, ownerID, monthID, bank
 		if err != nil {
 			return Snapshot{}, err
 		}
-		after, err := s.SnapshotDependencies(ctx, ownerID, monthID)
+		after, err := s.SnapshotDependencies(ctx, ownerID, monthID, bankID)
 		if err != nil {
 			return Snapshot{}, err
 		}
@@ -97,8 +90,9 @@ func BuildConsistent(ctx context.Context, s *store.Store, ownerID, monthID, bank
 	return Snapshot{}, ErrSnapshotUnstable
 }
 
-// Build reads the owner's active transactions, categories and budget and produces the only payload
-// that may reach a provider. Client-supplied aggregates are never used here.
+// Build reads the owner's active transactions and categories for the requested bank/month and
+// produces the only payload that may reach a provider. Budget is retired from v0.3, so it is not
+// part of the payload. Client-supplied aggregates are never used here.
 func Build(ctx context.Context, s *store.Store, ownerID, monthID, bankID string) (Snapshot, error) {
 	summary, err := s.ComputeSummaryForBank(ctx, ownerID, monthID, bankID, time.Now())
 	if err != nil {
@@ -169,40 +163,6 @@ func Build(ctx context.Context, s *store.Store, ownerID, monthID, bankID string)
 	if previous.TransactionCount > 0 {
 		payload.PriorMonth = &PriorMonth{MonthID: previousID, ExpenseMinor: previous.ClassifiedExpenseMinor,
 			IncomeMinor: previous.ClassifiedIncomeMinor}
-	}
-	plan, err := s.GetBudgetPlan(ctx, ownerID, monthID)
-	if err != nil && !errors.Is(err, store.ErrNotFound) {
-		return Snapshot{}, err
-	}
-	if err == nil {
-		limitTotals := map[string]CategoryTotal{}
-		for _, limit := range plan.Limits {
-			kind := kinds[limit.CategoryCode]
-			safe := limit.CategoryCode
-			if !safeCategoryCodes[safe] {
-				switch kind {
-				case "INCOME":
-					safe = "income"
-				case "TRANSFER":
-					safe = "transfer"
-				case "UNCATEGORIZED":
-					safe = "uncategorized"
-				default:
-					safe = "other_expense"
-				}
-			}
-			total := limitTotals[safe]
-			total.CategoryCode = safe
-			total.AmountMinor += limit.AmountMinor
-			limitTotals[safe] = total
-		}
-		limits := make([]CategoryTotal, 0, len(limitTotals))
-		for _, total := range limitTotals {
-			limits = append(limits, total)
-		}
-		sortTotals(limits)
-		payload.Plan = &PlanSummary{ExpectedIncomeMinor: plan.ExpectedIncomeMinor,
-			PlannedSavingsMinor: plan.PlannedSavingsMinor, CategoryLimitTotals: limits}
 	}
 	raw, err := json.Marshal(payload)
 	if err != nil {

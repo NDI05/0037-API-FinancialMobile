@@ -131,7 +131,7 @@ func (s *Store) ComputeSummaryForBank(ctx context.Context, ownerID, monthID, ban
 	if err != nil {
 		return Summary{}, err
 	}
-	coverage, err := s.coverage(ctx, ownerID, monthID, totals.TransactionCount)
+	coverage, err := s.coverage(ctx, ownerID, monthID, bankID, totals.TransactionCount)
 	if err != nil {
 		return Summary{}, err
 	}
@@ -176,17 +176,55 @@ func (s *Store) MonthRevision(ctx context.Context, ownerID, monthID string) (int
 	return revision, nil
 }
 
-func (s *Store) coverage(ctx context.Context, ownerID, monthID string, transactionCount int) (string, error) {
+// coverage reports the source coverage for one summary scope. The legacy all-banks scope keeps the
+// owner/month import state. A per-bank scope is bank-aware: a manual-only bank (no selected catalog
+// or no active import source) can never claim email completeness, so it reports PARTIAL when it has
+// rows and EMPTY otherwise. A bank with an active source uses the shared import-job state because
+// one multi-source scan may cover several banks; a completed scan is then meaningful for every
+// selected bank that has an active source.
+func (s *Store) coverage(ctx context.Context, ownerID, monthID, bankID string,
+	transactionCount int) (string, error) {
+	if bankID == "" {
+		return s.importCoverage(ctx, ownerID, monthID, transactionCount)
+	}
+	var catalogID sql.NullString
+	if err := s.DB.QueryRowContext(ctx, `SELECT catalog_id FROM user_banks
+		WHERE owner_id = ? AND bank_id = ?`, ownerID, bankID).Scan(&catalogID); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return "", ErrInvalidBankSelection
+		}
+		return "", err
+	}
+	if !catalogID.Valid {
+		return manualCoverage(transactionCount), nil
+	}
+	var activeSources int
+	if err := s.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM bank_import_sources
+		WHERE catalog_id = ? AND active = 1`, catalogID.String).Scan(&activeSources); err != nil {
+		return "", err
+	}
+	if activeSources == 0 {
+		return manualCoverage(transactionCount), nil
+	}
+	return s.importCoverage(ctx, ownerID, monthID, transactionCount)
+}
+
+func manualCoverage(transactionCount int) string {
+	if transactionCount > 0 {
+		return "PARTIAL"
+	}
+	return "EMPTY"
+}
+
+func (s *Store) importCoverage(ctx context.Context, ownerID, monthID string,
+	transactionCount int) (string, error) {
 	row := s.DB.QueryRowContext(ctx, `SELECT state FROM import_jobs
 		WHERE owner_id = ? AND month_id = ? ORDER BY started_at DESC, rowid DESC LIMIT 1`,
 		ownerID, monthID)
 	var state string
 	if err := row.Scan(&state); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			if transactionCount > 0 {
-				return "PARTIAL", nil
-			}
-			return "EMPTY", nil
+			return manualCoverage(transactionCount), nil
 		}
 		return "", err
 	}
