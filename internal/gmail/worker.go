@@ -26,7 +26,9 @@ type pageProgress struct {
 	PagesDone  int
 }
 
-// runBackfill advances the rolling one-year window by one month (current month first).
+// runBackfill advances the rolling one-year window by one month (current month first). Once every
+// month has completed for the banks that existed then, it also runs one bank-scoped rescan for a
+// bank whose source was activated later (for example Jago on an older account).
 func (s *Service) runBackfill(ctx context.Context, connection store.GmailConnection,
 	accessToken string) error {
 	gate, err := s.loadSourceGate(ctx, connection.OwnerID)
@@ -39,10 +41,22 @@ func (s *Service) runBackfill(ctx context.Context, connection store.GmailConnect
 		return nil
 	}
 	now := s.Now()
-	month, ok := s.nextBackfillMonth(ctx, connection, now)
+	if month, ok := s.nextBackfillMonth(ctx, connection, now); ok {
+		return s.runMonthBackfill(ctx, connection, accessToken, gate, month, now)
+	}
+	target, ok, err := s.nextBankBackfill(ctx, connection, now)
+	if err != nil {
+		return err
+	}
 	if !ok {
 		return nil
 	}
+	return s.runBankBackfill(ctx, connection, accessToken, gate.onlyBank(target.BankID), target, now)
+}
+
+// runMonthBackfill runs the legacy all-bank scan for one WIB month.
+func (s *Service) runMonthBackfill(ctx context.Context, connection store.GmailConnection,
+	accessToken string, gate *sourceGate, month string, now time.Time) error {
 	start, end := monthWindow(month)
 	job, err := s.Store.EnsureGmailBackfillJob(ctx, connection.OwnerID, month, start, end, now)
 	if err != nil {
@@ -55,8 +69,8 @@ func (s *Service) runBackfill(ctx context.Context, connection store.GmailConnect
 	if err := s.Store.UpdateGmailSyncState(ctx, connection.OwnerID, "backfill", "", "", time.Time{}, now); err != nil {
 		return err
 	}
-	progress, err := s.importMonthPages(ctx, connection, accessToken, month, job.PageToken,
-		"backfill:"+job.ID, "", func(page pageProgress) error {
+	progress, err := s.importMonthPagesWithGate(ctx, connection, accessToken, gate, month,
+		job.PageToken, "backfill:"+job.ID, "", func(page pageProgress) error {
 			return s.Store.CheckpointGmailSyncJob(ctx, connection.OwnerID, job.ID, page.NextToken,
 				job.Seen+page.Seen, job.Imported+page.Imported, job.Duplicates+page.Duplicates,
 				job.Skipped+page.Skipped, job.PagesDone+page.PagesDone, s.Now())
@@ -78,6 +92,49 @@ func (s *Service) runBackfill(ctx context.Context, connection store.GmailConnect
 		if err := s.Store.ReleaseCategoryQueueNow(ctx, connection.OwnerID, s.Now()); err != nil {
 			s.Log.Warn("category_queue_release_failed", "error", err.Error())
 		}
+	}
+	return s.Store.UpdateGmailSyncState(ctx, connection.OwnerID, "idle", "", "", s.Now(), s.Now())
+}
+
+// runBankBackfill scans one retained month for exactly one bank. The scoped gate limits both the
+// Gmail query and the source attribution, and TrackImportJobBanks records only this bank so the
+// other banks keep the coverage they already earned.
+func (s *Service) runBankBackfill(ctx context.Context, connection store.GmailConnection,
+	accessToken string, gate *sourceGate, target store.BankBackfillTarget, now time.Time) error {
+	if gate == nil || !gate.eligible() {
+		// The source was deactivated between detection and this tick. Do not create an empty job.
+		return nil
+	}
+	start, end := monthWindow(target.MonthID)
+	job, err := s.Store.EnsureGmailBankBackfillJob(ctx, connection.OwnerID, target.MonthID,
+		target.BankID, start, end, now)
+	if err != nil {
+		return err
+	}
+	job, err = s.Store.StartGmailSyncJob(ctx, connection.OwnerID, job.ID, now)
+	if err != nil {
+		return err
+	}
+	if err := s.Store.UpdateGmailSyncState(ctx, connection.OwnerID, "backfill", "", "",
+		time.Time{}, now); err != nil {
+		return err
+	}
+	progress, err := s.importMonthPagesWithGate(ctx, connection, accessToken, gate,
+		target.MonthID, job.PageToken, "bank-backfill:"+job.ID, "", func(page pageProgress) error {
+			return s.Store.CheckpointGmailSyncJob(ctx, connection.OwnerID, job.ID, page.NextToken,
+				job.Seen+page.Seen, job.Imported+page.Imported, job.Duplicates+page.Duplicates,
+				job.Skipped+page.Skipped, job.PagesDone+page.PagesDone, s.Now())
+		})
+	if err != nil {
+		s.failJob(ctx, connection, job, err)
+		return err
+	}
+	if !progress.Done {
+		// The persisted page token resumes this bank/month on the next tick.
+		return nil
+	}
+	if err := s.Store.FinishGmailSyncJob(ctx, connection.OwnerID, job.ID, "COMPLETE", "", s.Now()); err != nil {
+		return err
 	}
 	return s.Store.UpdateGmailSyncState(ctx, connection.OwnerID, "idle", "", "", s.Now(), s.Now())
 }
@@ -446,6 +503,16 @@ func (s *Service) importMonthPages(ctx context.Context, connection store.GmailCo
 	if err != nil {
 		return pageProgress{}, err
 	}
+	return s.importMonthPagesWithGate(ctx, connection, accessToken, gate, month, startToken,
+		prefix, queryOverride, checkpoint)
+}
+
+// importMonthPagesWithGate is the testable core of a month scan. The caller supplies the source
+// snapshot so an all-bank backfill and a bank-scoped rescan share the same import path while using
+// different query domains and coverage scope.
+func (s *Service) importMonthPagesWithGate(ctx context.Context, connection store.GmailConnection,
+	accessToken string, gate *sourceGate, month, startToken, prefix, queryOverride string,
+	checkpoint func(pageProgress) error) (pageProgress, error) {
 	if queryOverride == "" && !gate.eligible() {
 		// The owner has no verified active source. Do not create a job and do not scan: a fake
 		// "empty" scan would hide the missing bank selection.

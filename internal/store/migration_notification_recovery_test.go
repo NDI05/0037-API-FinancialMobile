@@ -89,8 +89,8 @@ func TestFreshNotificationRecoverySchemaDefaults(t *testing.T) {
 	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations`).Scan(&migrations); err != nil {
 		t.Fatal(err)
 	}
-	if migrations != 34 {
-		t.Fatalf("fresh migrations = %d, want 34", migrations)
+	if migrations != 35 {
+		t.Fatalf("fresh migrations = %d, want 35", migrations)
 	}
 	notNull, defaultValue, found := columnDefinition(t, db, "transactions", "notification_eligible")
 	if !found || notNull != 1 || !defaultValue.Valid || defaultValue.String != "0" {
@@ -221,8 +221,8 @@ func TestUpgradeFrom032AddsNotificationRecoveryWithoutRetroactiveEvents(t *testi
 	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations`).Scan(&migrations); err != nil {
 		t.Fatal(err)
 	}
-	if migrations != 34 {
-		t.Fatalf("upgraded migrations = %d, want 34", migrations)
+	if migrations != 35 {
+		t.Fatalf("upgraded migrations = %d, want 35", migrations)
 	}
 	var applied int
 	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations WHERE version = 33`).
@@ -299,8 +299,8 @@ func TestUpgradeFrom032AddsNotificationRecoveryWithoutRetroactiveEvents(t *testi
 	if err := db2.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations`).Scan(&after); err != nil {
 		t.Fatal(err)
 	}
-	if after != 34 {
-		t.Fatalf("second boot migrations = %d, want 34", after)
+	if after != 35 {
+		t.Fatalf("second boot migrations = %d, want 35", after)
 	}
 	if err := db2.QueryRowContext(ctx, `SELECT notification_eligible FROM transactions
 		WHERE id = 'tx_legacy_033'`).Scan(&eligible); err != nil {

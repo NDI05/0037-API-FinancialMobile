@@ -63,6 +63,10 @@ func newPollingFixture(t *testing.T, backfillMonths int) *syncFixture {
 func (f *syncFixture) completeBackfill(t *testing.T) {
 	t.Helper()
 	ctx := context.Background()
+	gate, err := f.Service.loadSourceGate(ctx, f.Owner)
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, month := range f.Service.backfillMonths(f.Now) {
 		start, end := monthWindow(month)
 		job, err := f.Store.EnsureGmailBackfillJob(ctx, f.Owner, month, start, end, f.Now)
@@ -70,6 +74,20 @@ func (f *syncFixture) completeBackfill(t *testing.T) {
 			t.Fatal(err)
 		}
 		if err := f.Store.FinishGmailSyncJob(ctx, f.Owner, job.ID, "COMPLETE", "", f.Now); err != nil {
+			t.Fatal(err)
+		}
+		// A real completed month has per-bank coverage. Without it the late-activation scheduler
+		// would correctly treat the month as unscanned for its selected banks.
+		importJob, err := f.Store.CreateImportJob(ctx, f.Owner, month, ImportJobTemplateVersion,
+			f.Now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := f.Store.TrackImportJobBanks(ctx, f.Owner, importJob.ID, gate.bankIDs(),
+			f.Now); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.Store.FinalizeImportJob(ctx, f.Owner, importJob.ID, "EMPTY", "", f.Now); err != nil {
 			t.Fatal(err)
 		}
 	}
