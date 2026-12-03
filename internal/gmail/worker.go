@@ -126,11 +126,16 @@ func (s *Service) runDelta(ctx context.Context, connection store.GmailConnection
 			s.failJob(ctx, connection, job, listErr)
 			return listErr
 		}
-		if err := s.importHistoryMessages(ctx, connection, accessToken, gate, page.MessageIDs,
-			true); err != nil {
+		progress, err := s.importHistoryMessages(ctx, connection, accessToken, gate,
+			page.MessageIDs, true)
+		if err != nil {
 			s.failJob(ctx, connection, job, err)
 			return err
 		}
+		job.Seen += progress.Seen
+		job.Imported += progress.Imported
+		job.Duplicates += progress.Duplicates
+		job.Skipped += progress.Skipped
 		pageToken = page.NextPageToken
 		if page.LatestHistoryID != "" {
 			latest = page.LatestHistoryID
@@ -339,11 +344,16 @@ func (s *Service) replayDeltaAfterRecovery(ctx context.Context, connection store
 			s.failJob(ctx, connection, job, listErr)
 			return listErr
 		}
-		if err := s.importHistoryMessages(ctx, connection, accessToken, gate, page.MessageIDs,
-			false); err != nil {
+		progress, err := s.importHistoryMessages(ctx, connection, accessToken, gate,
+			page.MessageIDs, false)
+		if err != nil {
 			s.failJob(ctx, connection, job, err)
 			return err
 		}
+		job.Seen += progress.Seen
+		job.Imported += progress.Imported
+		job.Duplicates += progress.Duplicates
+		job.Skipped += progress.Skipped
 		pageToken = page.NextPageToken
 		if page.LatestHistoryID != "" {
 			latest = page.LatestHistoryID
@@ -696,18 +706,20 @@ func (s *Service) notifyImported(ctx context.Context, ownerID string, transactio
 }
 
 // importHistoryMessages parses history message ids, groups them by WIB month and imports each
-// group through the normal ingest pipeline.
+// group through the normal ingest pipeline. It returns the aggregate counts so the caller can
+// checkpoint the DELTA job with the same numbers the per-month import jobs recorded.
 func (s *Service) importHistoryMessages(ctx context.Context, connection store.GmailConnection,
-	accessToken string, gate *sourceGate, messageIDs []string, notify bool) error {
+	accessToken string, gate *sourceGate, messageIDs []string,
+	notify bool) (pageProgress, error) {
 	if len(messageIDs) == 0 {
-		return nil
+		return pageProgress{}, nil
 	}
 	now := s.Now()
 	byMonth := map[string][]store.ImportCandidate{}
 	for _, messageID := range messageIDs {
 		candidate, month, err := s.buildCandidate(ctx, connection, accessToken, gate, messageID)
 		if err != nil {
-			return err
+			return pageProgress{}, err
 		}
 		if month == "" {
 			month = monthOf(now)
@@ -719,18 +731,19 @@ func (s *Service) importHistoryMessages(ctx context.Context, connection store.Gm
 		months = append(months, month)
 	}
 	sort.Strings(months)
+	var total pageProgress
 	for _, month := range months {
 		candidates := byMonth[month]
 		importJob, err := s.Store.CreateImportJob(ctx, connection.OwnerID, month,
 			ImportJobTemplateVersion, now)
 		if err != nil {
-			return err
+			return total, err
 		}
 		if err := s.Store.TrackImportJobBanks(ctx, connection.OwnerID, importJob.ID,
 			gate.bankIDs(), now); err != nil {
 			s.finalizeMonthJob(ctx, connection.OwnerID, importJob.ID, pageProgress{}, "FAILED",
 				"bank_scope_failed")
-			return err
+			return total, err
 		}
 		seen := 0
 		for start := 0; start < len(candidates); start += 100 {
@@ -751,9 +764,13 @@ func (s *Service) importHistoryMessages(ctx context.Context, connection store.Gm
 			if importErr != nil {
 				s.finalizeMonthJob(ctx, connection.OwnerID, importJob.ID,
 					pageProgress{Seen: seen}, "PARTIAL", "import_failed")
-				return importErr
+				return total, importErr
 			}
 			seen += counts.Matched
+			total.Seen += counts.Matched
+			total.Imported += counts.Imported
+			total.Duplicates += counts.Duplicates
+			total.Skipped += counts.Skipped
 			s.autoCategorize(ctx, connection.OwnerID, importedIDs)
 			if notify {
 				s.notifyImported(ctx, connection.OwnerID, importedIDs)
@@ -765,7 +782,7 @@ func (s *Service) importHistoryMessages(ctx context.Context, connection store.Gm
 		}
 		s.finalizeMonthJob(ctx, connection.OwnerID, importJob.ID, pageProgress{Seen: seen}, state, "")
 	}
-	return nil
+	return total, nil
 }
 
 func (s *Service) buildCandidates(ctx context.Context, connection store.GmailConnection,

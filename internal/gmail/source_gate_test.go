@@ -533,7 +533,7 @@ func TestDeltaNotifierOnlyAfterCommittedDeltaImport(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := f.Service.importHistoryMessages(context.Background(), connection, "access-1", gate,
+	if _, err := f.Service.importHistoryMessages(context.Background(), connection, "access-1", gate,
 		[]string{"recovery-1"}, false); err != nil {
 		t.Fatal(err)
 	}
@@ -601,7 +601,7 @@ func TestSourceGateImportsJagoTransferWhenActiveSourceAndSenderMatch(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := f.Service.importHistoryMessages(context.Background(), connection, "access-1", gate,
+	if _, err := f.Service.importHistoryMessages(context.Background(), connection, "access-1", gate,
 		[]string{"synthetic-jago-transfer-import"}, true); err != nil {
 		t.Fatal(err)
 	}
@@ -647,7 +647,7 @@ func TestSourceGateImportsJagoOpeningSentenceOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := f.Service.importHistoryMessages(context.Background(), connection, "access-1", gate,
+	if _, err := f.Service.importHistoryMessages(context.Background(), connection, "access-1", gate,
 		[]string{messageID}, true); err != nil {
 		t.Fatal(err)
 	}
@@ -694,7 +694,7 @@ func TestSourceGateImportsJagoThankYouOpeningOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	for attempt := 0; attempt < 2; attempt++ {
-		if err := f.Service.importHistoryMessages(context.Background(), connection, "access-1",
+		if _, err := f.Service.importHistoryMessages(context.Background(), connection, "access-1",
 			gate, []string{messageID}, true); err != nil {
 			t.Fatal(err)
 		}
@@ -732,7 +732,7 @@ func TestSourceGateJagoThankYouOwnAccountImportsNothing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := f.Service.importHistoryMessages(context.Background(), connection, "access-1", gate,
+	if _, err := f.Service.importHistoryMessages(context.Background(), connection, "access-1", gate,
 		[]string{messageID}, true); err != nil {
 		t.Fatal(err)
 	}
@@ -763,7 +763,7 @@ func TestSourceGateJagoThankYouFooterImportsNothing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := f.Service.importHistoryMessages(context.Background(), connection, "access-1", gate,
+	if _, err := f.Service.importHistoryMessages(context.Background(), connection, "access-1", gate,
 		[]string{messageID}, true); err != nil {
 		t.Fatal(err)
 	}
@@ -833,7 +833,7 @@ func TestSourceGateHeldJagoVariantsImportNothing(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := f.Service.importHistoryMessages(context.Background(), connection, "access-1",
+			if _, err := f.Service.importHistoryMessages(context.Background(), connection, "access-1",
 				gate, []string{messageID}, true); err != nil {
 				t.Fatal(err)
 			}
@@ -866,7 +866,7 @@ func TestSourceGateJagoOwnAccountImportsNothing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := f.Service.importHistoryMessages(context.Background(), connection, "access-1", gate,
+	if _, err := f.Service.importHistoryMessages(context.Background(), connection, "access-1", gate,
 		[]string{messageID}, true); err != nil {
 		t.Fatal(err)
 	}
@@ -897,7 +897,7 @@ func TestSourceGateJagoCompletionFooterImportsNothing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := f.Service.importHistoryMessages(context.Background(), connection, "access-1", gate,
+	if _, err := f.Service.importHistoryMessages(context.Background(), connection, "access-1", gate,
 		[]string{messageID}, true); err != nil {
 		t.Fatal(err)
 	}
@@ -964,7 +964,7 @@ func TestJagoIncomingCreditNeverImports(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := f.Service.importHistoryMessages(context.Background(), connection, "access-1", gate,
+	if _, err := f.Service.importHistoryMessages(context.Background(), connection, "access-1", gate,
 		[]string{"synthetic-jago-incoming"}, true); err != nil {
 		t.Fatal(err)
 	}
@@ -988,7 +988,7 @@ func TestJagoTransferReplayUsesGmailMessageIdentity(t *testing.T) {
 	}
 	importOne := func(id string) {
 		t.Helper()
-		if err := f.Service.importHistoryMessages(context.Background(), connection, "access-1",
+		if _, err := f.Service.importHistoryMessages(context.Background(), connection, "access-1",
 			gate, []string{id}, true); err != nil {
 			t.Fatal(err)
 		}
@@ -1035,7 +1035,7 @@ func TestJagoTransferFeeCountedOnceAtTotal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := f.Service.importHistoryMessages(context.Background(), connection, "access-1", gate,
+	if _, err := f.Service.importHistoryMessages(context.Background(), connection, "access-1", gate,
 		[]string{"synthetic-jago-total"}, true); err != nil {
 		t.Fatal(err)
 	}
@@ -1072,7 +1072,7 @@ func TestActiveJagoTransferSourceStillHoldsGenericVariants(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := f.Service.importHistoryMessages(context.Background(), connection, "access-1", gate,
+	if _, err := f.Service.importHistoryMessages(context.Background(), connection, "access-1", gate,
 		[]string{"synthetic-jago-generic-transfer", "synthetic-jago-generic-payment"}, true); err != nil {
 		t.Fatal(err)
 	}

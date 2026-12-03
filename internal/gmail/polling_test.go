@@ -154,6 +154,37 @@ func TestPollingDeltaRunsAfterInterval(t *testing.T) {
 	if cursor := f.connection(t).HistoryCursor; cursor != "950" {
 		t.Fatalf("cursor = %q", cursor)
 	}
+	deltaCounts := func() (seen, imported, duplicates, skipped int) {
+		t.Helper()
+		if err := f.Store.DB.QueryRow(`SELECT seen_count, imported_count, duplicate_count,
+			skipped_count FROM gmail_sync_jobs WHERE owner_id = ? AND kind = 'DELTA'
+			AND state = 'COMPLETE' ORDER BY created_at DESC LIMIT 1`, f.Owner).
+			Scan(&seen, &imported, &duplicates, &skipped); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	// The DELTA job must persist the same counts as the per-month import job; otherwise the
+	// status endpoint reports a successful import as an empty scan.
+	if seen, imported, duplicates, skipped := deltaCounts(); seen != 1 || imported != 1 ||
+		duplicates != 0 || skipped != 0 {
+		t.Fatalf("delta job counts = seen %d imported %d duplicates %d skipped %d",
+			seen, imported, duplicates, skipped)
+	}
+	// Replaying the same history page is a duplicate: the job must record it and add no row.
+	// FakeProvider indexes HistoryPages by absolute call count, so keep both entries the same.
+	replayPage := HistoryPage{MessageIDs: []string{"m1"}, LatestHistoryID: "950"}
+	f.Provider.HistoryPages = []HistoryPage{replayPage, replayPage}
+	if err := f.Service.runDelta(ctx, f.connection(t), "access-1"); err != nil {
+		t.Fatal(err)
+	}
+	if seen, imported, duplicates, _ := deltaCounts(); seen != 1 || imported != 0 || duplicates != 1 {
+		t.Fatalf("replay delta job counts = seen %d imported %d duplicates %d", seen, imported,
+			duplicates)
+	}
+	if got := f.transactionCount(t); got != 1 {
+		t.Fatalf("replay transactions = %d, want 1", got)
+	}
 }
 
 func TestManualSyncCooldownThenCoalesces(t *testing.T) {
