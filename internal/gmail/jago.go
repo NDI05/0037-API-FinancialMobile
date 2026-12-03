@@ -14,9 +14,11 @@ import (
 //
 // Audited variants:
 //   - Payment summary: exact payment subject prefix plus the "Transaction Summary" heading. The
-//     legacy explicit-QRIS form names QRIS, but prints no positive status field and has no
-//     QRIS-specific success marker validated. It stays status_unproven. The recent payment form
-//     prints a generic successful status but no method marker, so it stays unsupported_method:
+//     audited issuer table proves QRIS only when it carries the exact label set, a Bank Jago
+//     Customer PAN (NSS 93600542, listed for Bank Jago in Bank Indonesia's public QRIS issuer
+//     register) and the printed status "Successful". The legacy explicit-QRIS form names QRIS but
+//     prints no positive status field, so it stays status_unproven. A successful payment summary
+//     without the audited issuer table has no proven method and stays unsupported_method:
 //     merchant/tip/location fields never imply QRIS.
 //   - Outgoing transfer completion: exact transfer subject prefix plus the exact completion
 //     narrative. That narrative is the validated success marker; the table must still prove
@@ -83,14 +85,32 @@ func ParseJagoNotification(decoded DecodedMessage) ParsedNotification {
 		return result
 	}
 	// The top-up template reuses the transaction table but is never an importable movement.
-	if strings.HasPrefix(subject, jagoTopUpSubject) {
+	if strings.HasPrefix(subject, jagoTopUpSubject) ||
+		strings.HasPrefix(subject, "you have made a top-up") {
 		result.Reason = ReasonTopUpNotEligible
+		return result
+	}
+	// Refund and incoming subjects are rejection-only guards: no incoming or refund Jago sample
+	// was audited, so the parser must never turn credit phrasing into an importable debit. The
+	// guards are scoped to the subject so a footer sentence cannot reclassify a completed transfer.
+	if refundSubject(subject) {
+		result.Direction = "CREDIT"
+		result.Reason = ReasonRefundNotEligible
+		return result
+	}
+	if strings.HasPrefix(subject, "you have received") {
+		result.Direction = "CREDIT"
+		result.Reason = ReasonCreditNotEligible
+		parseJagoFields(&result, lines)
 		return result
 	}
 
 	switch {
 	case strings.HasPrefix(subject, jagoPaymentSubject) &&
 		jagoTemplateLine(lines, jagoTransactionSummary):
+		if table := jagoQRISSummary(lines); table != nil {
+			return parseJagoQRIS(result, table, lines)
+		}
 		return parseJagoPaymentSummary(result, lines, haystack)
 	case strings.HasPrefix(subject, jagoTransferSubject) &&
 		jagoTemplateLine(lines, jagoTransferIncoming):
@@ -121,9 +141,8 @@ func ParseJagoNotification(decoded DecodedMessage) ParsedNotification {
 	}
 }
 
-// parseJagoPaymentSummary handles both audited payment variants. Neither is importable: the legacy
-// explicit-QRIS form has no validated success marker, and the recent generic form has no proven
-// method. The distinction only keeps the reason code precise.
+// parseJagoPaymentSummary records why a payment summary without the audited issuer table is held.
+// A QRIS word alone is not a success marker, and merchant/tip/location fields do not prove QRIS.
 func parseJagoPaymentSummary(result ParsedNotification, lines []string, haystack string) ParsedNotification {
 	fieldReason := parseJagoFields(&result, lines)
 	if qrisPattern.MatchString(haystack) {
@@ -150,6 +169,13 @@ func parseJagoPaymentSummary(result ParsedNotification, lines []string, haystack
 func parseJagoTransferCompletion(result ParsedNotification, lines []string,
 	subject, completionLine string) ParsedNotification {
 	result.MethodCode = store.MethodTransfer
+	// A printed status field that contradicts the completion narrative wins. The audited transfer
+	// template has no status row, so this is a rejection-only guard for variants that add one; a
+	// footer sentence without a status label is not evidence.
+	if reason := jagoStatusRejection(lines); reason != "" {
+		result.Reason = reason
+		return result
+	}
 	fieldReason := parseJagoFields(&result, lines)
 	switch {
 	case ownAccountPattern.MatchString(subject) ||
@@ -175,6 +201,48 @@ func parseJagoTransferCompletion(result ParsedNotification, lines []string,
 		result.Description = truncate("Transfer ke "+result.MerchantLabel, 200)
 	}
 	return result
+}
+
+// jagoStatusRejection reads only status-labelled values and rejects a failed or pending state. The
+// completion narrative is a positive marker, but a contradictory printed status must not be
+// overridden by it. Other status words are ignored so an unfamiliar but non-negative label does not
+// silently become a success marker.
+func jagoStatusRejection(lines []string) string {
+	statuses := append(jagoStackedValues(lines, "transaction status", "status"),
+		jagoInlineValues(lines, "transaction status", "status")...)
+	for _, printed := range statuses {
+		if failedMarkerPattern.MatchString(printed) {
+			return ReasonFailedStatus
+		}
+	}
+	for _, printed := range statuses {
+		if pendingPattern.MatchString(printed) {
+			return ReasonStatusUnproven
+		}
+	}
+	for _, printed := range statuses {
+		if refundPattern.MatchString(printed) {
+			return ReasonRefundNotEligible
+		}
+	}
+	for _, printed := range statuses {
+		if reversalPattern.MatchString(printed) {
+			return ReasonReversalNotEligible
+		}
+	}
+	return ""
+}
+
+// refundSubject scopes the shared refund pattern to subjects that open with a credit or refund
+// phrase. A payment to a merchant whose name contains "refund" is not a refund notification.
+func refundSubject(subject string) bool {
+	for _, prefix := range []string{"you have received", "refund", "pengembalian dana",
+		"dana dikembalikan"} {
+		if strings.HasPrefix(subject, prefix) && refundPattern.MatchString(subject) {
+			return true
+		}
+	}
+	return false
 }
 
 // parseJagoFields extracts the audited table fields and applies the shared OI-25 amount audit. It

@@ -1,0 +1,7 @@
+From: Fixture <fixture@bankmandiri.co.id.example>
+To: fixture@example.invalid
+Subject: Transfer dengan BI Fast Berhasil
+Content-Type: text/html; charset="utf-8"
+MIME-Version: 1.0
+
+<html><body><h1>Transfer dengan BI Fast</h1><table><tr><td>Status</td><td>Berhasil</td></tr><tr><td>Penerima</td></tr><tr><td>Penerima Contoh Bank Contoh - 1234567890</td></tr><tr><td>Tanggal 12 Nov 2026 14:20:15 WIB</td></tr><tr><td>Nominal Rp100.000</td></tr><tr><td>Biaya Transfer Rp2.500</td></tr><tr><td>Total Transaksi Rp102.500</td></tr><tr><td>No. Referensi BI Fast 900000000006</td></tr></table></body></html>

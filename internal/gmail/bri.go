@@ -16,6 +16,7 @@ import (
 func ParseBRINotification(decoded DecodedMessage) ParsedNotification {
 	lines := NormalizeLines(decoded.Subject + "\n" + decoded.Text)
 	haystack := strings.ToLower(decoded.Subject + "\n" + decoded.Text)
+	subject := strings.ToLower(strings.Join(strings.Fields(decoded.Subject), " "))
 	result := ParsedNotification{
 		Status:      "UNRESOLVED",
 		Direction:   inferDirection(haystack),
@@ -25,10 +26,10 @@ func ParseBRINotification(decoded DecodedMessage) ParsedNotification {
 		result.Reason = ReasonUnsupportedTemplate
 		return result
 	}
-	method := briMethod(haystack)
+	method := briMethod(lines, subject, haystack)
 	result.MethodCode = method
 	if method == "" {
-		result.Reason = ReasonUnsupportedTemplate
+		result.Reason = ReasonUnsupportedMethod
 		return result
 	}
 	if reason := ineligibleReason(haystack); reason != "" {
@@ -51,7 +52,7 @@ func ParseBRINotification(decoded DecodedMessage) ParsedNotification {
 	result.Reference = truncate(sanitize(reference), 64)
 
 	merchant, _ := tableValue(lines, "nama merchant", "merchant", "alias penerima", "penerima",
-		"nama penerima", "recipient")
+		"nama penerima", "nama tujuan", "recipient")
 	switch {
 	case merchant == "":
 		result.Reason = ReasonMerchantMissing
@@ -96,16 +97,55 @@ func looksLikeBRI(haystack string) bool {
 		"transfer bank bri", "transfer bi-fast")
 }
 
-func briMethod(haystack string) string {
-	switch {
-	case hasAny(haystack, "bi fast", "bi-fast", "bifast"):
-		return store.MethodBIFast
-	case qrisPattern.MatchString(haystack):
-		return store.MethodQRIS
-	case hasAny(haystack, "transfer", "pemindahan dana"):
+// briMethod reads the method from the transaction's own "Jenis Transaksi" row first, then from the
+// subject, then from the body. The scoping matters: a QRIS receipt with a "now supports BI-FAST"
+// footer must stay QRIS instead of being reclassified by a marketing sentence. Two specific method
+// markers in the same scope are ambiguous and are held instead of guessed.
+func briMethod(lines []string, subject, haystack string) string {
+	if value, ok := tableValue(lines, "jenis transaksi"); ok {
+		if briMethodAmbiguous(value) {
+			return ""
+		}
+		if method := briSpecificMethod(value); method != "" {
+			return method
+		}
+		if hasAny(value, "transfer", "pemindahan dana") {
+			return store.MethodTransfer
+		}
+	}
+	if briMethodAmbiguous(subject) {
+		return ""
+	}
+	if method := briSpecificMethod(subject); method != "" {
+		return method
+	}
+	if briMethodAmbiguous(haystack) {
+		return ""
+	}
+	if method := briSpecificMethod(haystack); method != "" {
+		return method
+	}
+	if hasAny(subject, "transfer", "pemindahan dana") ||
+		hasAny(haystack, "transfer", "pemindahan dana") {
 		return store.MethodTransfer
 	}
 	return ""
+}
+
+// briSpecificMethod recognizes the two methods that outrank a generic transfer word. BI-FAST wins
+// over QRIS only when both are not present; briMethodAmbiguous checks that first.
+func briSpecificMethod(text string) string {
+	switch {
+	case hasAny(text, "bi fast", "bi-fast", "bifast"):
+		return store.MethodBIFast
+	case qrisPattern.MatchString(text):
+		return store.MethodQRIS
+	}
+	return ""
+}
+
+func briMethodAmbiguous(text string) bool {
+	return qrisPattern.MatchString(text) && hasAny(text, "bi fast", "bi-fast", "bifast")
 }
 
 func briPrincipal(lines []string) (int64, bool) {
