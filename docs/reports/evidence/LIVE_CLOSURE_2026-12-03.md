@@ -146,6 +146,11 @@ Verifikasi dijalankan pada `4a2f8718cb13f27013699d6eb7bef33b17cb9aa3` di worktre
 | OpenAPI repo vs served SHA-256 | Identik — `8c47632b837b7fc79fdff11b30ebf575e82385826e413762fd10f3e850001739` |
 | Schema database smoke | 33 migrasi, 34 katalog, 5 source aktif, 0 Jago aktif |
 
+Verifikasi ulang pada tip `a21d63d` (commit dokumen di atas `4a2f871`) juga PASS dengan rangkaian
+yang sama: `gofmt` bersih, `git diff --check`, `build`, `vet`, `test ./... -count=1`, tes migrasi
+fresh/upgrade, 3 tes OpenAPI, smoke `18099` empat endpoint 200, schema 33, 34 katalog, 5 source
+aktif, Jago `active=0`, dan hash OpenAPI identik. CI `backend` untuk push `a21d63d` juga PASS.
+
 ## 7. Dampak deploy otomatis
 
 - Push branch fitur tidak memicu `deploy-host`; workflow `backend` berjalan pada `feat/**` dan
