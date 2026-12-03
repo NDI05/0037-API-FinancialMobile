@@ -106,13 +106,22 @@ func TestPerBankCoverageDistinguishesManualOnlyBanks(t *testing.T) {
 	}, now); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.DB.ExecContext(ctx, `INSERT INTO import_jobs
-		(id, owner_id, month_id, state, template_version, pages_processed, pages_expected,
-		 matched_count, imported_count, duplicate_count, skipped_count, unresolved_count,
-		 counters_json, started_at, finished_at, error_code)
-		VALUES ('job_complete', ?, ?, 'COMPLETE', 'gmail-multi-source-v1', 1, 1,
-		 0, 0, 0, 0, 0, '{}', ?, ?, NULL)`,
-		account.OwnerID, monthID, now.Format(time.RFC3339), now.Format(time.RFC3339)); err != nil {
+	// A multi-source job records its own per-bank rows. Only the Mandiri snapshot exists here
+	// because the custom "Bank Lain" selection has no import source.
+	job, err := s.CreateImportJob(ctx, account.OwnerID, monthID,
+		GmailMultiSourceTemplateVersion, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	candidate := importBankCandidate(t, s, now)
+	candidate.BankID = mandiri.BankID
+	candidate.MethodCode = MethodQRIS
+	candidate.ParserVersion = GmailMultiSourceTemplateVersion
+	if _, _, _, err := s.ImportBatch(ctx, account.OwnerID, job.ID, "coverage-page", "hash",
+		0, []ImportCandidate{candidate}, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.FinalizeImportJob(ctx, account.OwnerID, job.ID, "COMPLETE", "", now); err != nil {
 		t.Fatal(err)
 	}
 	completed, err := s.ComputeSummaryForBank(ctx, account.OwnerID, monthID, mandiri.BankID, now)

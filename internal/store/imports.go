@@ -63,6 +63,11 @@ type ImportBatchCounts struct {
 	Unresolved int `json:"unresolved"`
 }
 
+// GmailMultiSourceTemplateVersion labels the one Gmail scan lane that may cover several selected
+// banks in a single job. Only that lane seeds the per-bank snapshot used by summary coverage;
+// legacy/device import jobs must stay manual-completeness neutral.
+const GmailMultiSourceTemplateVersion = "gmail-multi-source-v1"
+
 // crossSourceDuplicateTx reports whether a Gmail-API notification is already in the ledger from the
 // legacy IMAP/device path. Each source has its own identity form (device "UIDVALIDITY:UID", server
 // "g:<mailbox>:<message id>"), so the fallback match uses the transaction's natural identity:
@@ -101,6 +106,9 @@ func (s *Store) crossSourceDuplicateTx(ctx context.Context, tx *sql.Tx, ownerID 
 	return false, rows.Err()
 }
 
+// CreateImportJob creates the job and, for the multi-source Gmail lane, snapshots the selected
+// banks that currently have an active source. The snapshot is written in the same transaction as
+// the job so coverage can never observe a job that claims a scan scope it never recorded.
 func (s *Store) CreateImportJob(ctx context.Context, ownerID, monthID, templateVersion string, now time.Time) (ImportJob, error) {
 	monthStart, monthEnd, err := ParseMonth(monthID)
 	if err != nil {
@@ -118,11 +126,37 @@ func (s *Store) CreateImportJob(ctx context.Context, ownerID, monthID, templateV
 		return ImportJob{}, err
 	}
 	id := NewID("job")
-	_, err = s.DB.ExecContext(ctx, `INSERT INTO import_jobs
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return ImportJob{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := ensureNoDeletionTx(ctx, tx, ownerID); err != nil {
+		return ImportJob{}, err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO import_jobs
 		(id, owner_id, month_id, state, template_version, started_at)
 		VALUES (?, ?, ?, 'CREATED', ?, ?)`,
-		id, ownerID, monthID, templateVersion, nowString(now))
-	if err != nil {
+		id, ownerID, monthID, templateVersion, nowString(now)); err != nil {
+		return ImportJob{}, err
+	}
+	if templateVersion == GmailMultiSourceTemplateVersion {
+		// One row per selected bank with at least one active source. The bank's own outcome is
+		// finalized later: no candidate means EMPTY, imported candidates mean COMPLETE, and a
+		// failed/partial scan is recorded per bank instead of being copied from another bank.
+		if _, err := tx.ExecContext(ctx, `INSERT INTO import_job_banks
+			(owner_id, job_id, bank_id, catalog_id, state, created_at, updated_at)
+			SELECT ub.owner_id, ?, ub.bank_id, ub.catalog_id, 'PENDING', ?, ?
+			FROM user_banks ub
+			WHERE ub.owner_id = ? AND ub.archived_at IS NULL AND ub.catalog_id IS NOT NULL
+			  AND EXISTS (SELECT 1 FROM bank_import_sources bis
+			    WHERE bis.catalog_id = ub.catalog_id AND bis.active = 1)
+			ON CONFLICT DO NOTHING`,
+			id, nowString(now), nowString(now), ownerID); err != nil {
+			return ImportJob{}, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
 		return ImportJob{}, err
 	}
 	return s.GetImportJob(ctx, ownerID, id)
@@ -250,17 +284,37 @@ func (s *Store) ImportBatch(ctx context.Context, ownerID, jobID, batchKey, reque
 	}
 
 	counts := ImportBatchCounts{Matched: len(candidates)}
+	bankCounts := map[string]*importBankCounts{}
+	bankCount := func(bankID string) *importBankCounts {
+		if bankID == "" {
+			return nil
+		}
+		entry := bankCounts[bankID]
+		if entry == nil {
+			entry = &importBankCounts{}
+			bankCounts[bankID] = entry
+		}
+		return entry
+	}
 	var importedIDs []string
 	for _, candidate := range candidates {
+		bank := bankCount(candidate.BankID)
+		if bank != nil {
+			bank.matched++
+		}
 		if candidate.Status == "UNRESOLVED" {
 			if _, err := tx.ExecContext(ctx, `INSERT INTO import_skipped
-				(id, owner_id, job_id, reason_code, page_ordinal, candidate_ordinal, created_at)
-				VALUES (?, ?, ?, ?, ?, ?, ?)`,
-				NewID("skip"), ownerID, jobID, candidate.Reason, pageOrdinal,
-				counts.Skipped, nowString(now)); err != nil {
+				(id, owner_id, job_id, bank_id, reason_code, page_ordinal, candidate_ordinal, created_at)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+				NewID("skip"), ownerID, jobID, nullableString(candidate.BankID), candidate.Reason,
+				pageOrdinal, counts.Skipped, nowString(now)); err != nil {
 				return ImportBatchCounts{}, nil, false, err
 			}
 			counts.Skipped++
+			if bank != nil {
+				bank.skipped++
+				bank.unresolved++
+			}
 			continue
 		}
 		if strings.HasPrefix(candidate.SourceRef, "g:") {
@@ -273,6 +327,9 @@ func (s *Store) ImportBatch(ctx context.Context, ownerID, jobID, batchKey, reque
 				// notification is the same ledger movement, so it becomes a duplicate instead of
 				// a second row; the sealed IMAP identity stays canonical.
 				counts.Duplicates++
+				if bank != nil {
+					bank.duplicates++
+				}
 				continue
 			}
 		}
@@ -326,9 +383,15 @@ func (s *Store) ImportBatch(ctx context.Context, ownerID, jobID, batchKey, reque
 		affected, _ := result.RowsAffected()
 		if affected == 1 {
 			counts.Imported++
+			if bank != nil {
+				bank.imported++
+			}
 			importedIDs = append(importedIDs, transactionID)
 		} else {
 			counts.Duplicates++
+			if bank != nil {
+				bank.duplicates++
+			}
 		}
 	}
 	countsJSON, _ := json.Marshal(counts)
@@ -354,6 +417,9 @@ func (s *Store) ImportBatch(ctx context.Context, ownerID, jobID, batchKey, reque
 		}
 		return ImportBatchCounts{}, nil, false, err
 	}
+	if err := updateImportJobBanksTx(ctx, tx, ownerID, jobID, bankCounts, now); err != nil {
+		return ImportBatchCounts{}, nil, false, err
+	}
 	if _, err := tx.ExecContext(ctx, `UPDATE import_jobs SET
 		state = 'RUNNING',
 		pages_processed = MAX(pages_processed, ?),
@@ -376,6 +442,57 @@ func (s *Store) ImportBatch(ctx context.Context, ownerID, jobID, batchKey, reque
 		return ImportBatchCounts{}, nil, false, err
 	}
 	return counts, importedIDs, false, nil
+}
+
+// importBankCounts is the per-bank slice of one import page. It is only accumulated for candidates
+// whose bank was proven by the source gate; legacy clients that omit bankId stay in the aggregate
+// job counters and never create a per-bank completeness claim.
+type importBankCounts struct {
+	matched    int
+	imported   int
+	duplicates int
+	skipped    int
+	unresolved int
+}
+
+func updateImportJobBanksTx(ctx context.Context, tx *sql.Tx, ownerID, jobID string,
+	counts map[string]*importBankCounts, now time.Time) error {
+	for bankID, entry := range counts {
+		if entry == nil || bankID == "" {
+			continue
+		}
+		// INSERT ... SELECT supplies catalog_id from the owner's selection and also enforces the
+		// owner boundary: a bank that the owner does not have cannot create a per-bank row.
+		result, err := tx.ExecContext(ctx, `INSERT INTO import_job_banks
+			(owner_id, job_id, bank_id, catalog_id, state, matched_count, imported_count,
+			 duplicate_count, skipped_count, unresolved_count, created_at, updated_at)
+			SELECT ?, ?, ?, ub.catalog_id, 'RUNNING', ?, ?, ?, ?, ?, ?, ?
+			FROM user_banks ub WHERE ub.owner_id = ? AND ub.bank_id = ?
+			ON CONFLICT(owner_id, job_id, bank_id) DO UPDATE SET
+				state = 'RUNNING',
+				matched_count = import_job_banks.matched_count + excluded.matched_count,
+				imported_count = import_job_banks.imported_count + excluded.imported_count,
+				duplicate_count = import_job_banks.duplicate_count + excluded.duplicate_count,
+				skipped_count = import_job_banks.skipped_count + excluded.skipped_count,
+				unresolved_count = import_job_banks.unresolved_count + excluded.unresolved_count,
+				updated_at = excluded.updated_at`,
+			ownerID, jobID, bankID, entry.matched, entry.imported, entry.duplicates,
+			entry.skipped, entry.unresolved, nowString(now), nowString(now), ownerID, bankID)
+		if err != nil {
+			return err
+		}
+		affected, err := result.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if affected == 0 {
+			// ImportBatch already validated this id before the write transaction. Zero rows here
+			// means the selection disappeared concurrently, so fail closed instead of claiming a
+			// bank scope that was not recorded.
+			return ErrInvalidBankSelection
+		}
+	}
+	return nil
 }
 
 func (s *Store) FinalizeImportJob(ctx context.Context, ownerID, jobID, finalState, errorCode string, now time.Time) (ImportJob, error) {
@@ -425,6 +542,22 @@ func (s *Store) FinalizeImportJob(ctx context.Context, ownerID, jobID, finalStat
 	if _, err := tx.ExecContext(ctx, `UPDATE import_jobs SET state = ?, finished_at = ?,
 		error_code = ? WHERE owner_id = ? AND id = ?`,
 		finalState, nowString(now), nullString(errorCode), ownerID, jobID); err != nil {
+		return ImportJob{}, err
+	}
+	// Finalize each bank from its own observed counters. A completed scan with no candidate for
+	// this bank is EMPTY; a failed/partial scan is PARTIAL only for banks that already contributed
+	// rows and FAILED for banks that produced nothing. This is the state coverage reads.
+	if _, err := tx.ExecContext(ctx, `UPDATE import_job_banks SET
+		state = CASE
+			WHEN ? = 'COMPLETE' THEN CASE WHEN matched_count > 0 THEN 'COMPLETE' ELSE 'EMPTY' END
+			WHEN ? = 'EMPTY' THEN 'EMPTY'
+			WHEN ? IN ('FAILED', 'PERMISSION_REQUIRED')
+				THEN CASE WHEN matched_count > 0 THEN 'PARTIAL' ELSE 'FAILED' END
+			ELSE 'PARTIAL'
+		END,
+		updated_at = ?
+		WHERE owner_id = ? AND job_id = ?`,
+		finalState, finalState, finalState, nowString(now), ownerID, jobID); err != nil {
 		return ImportJob{}, err
 	}
 	if err := tx.Commit(); err != nil {

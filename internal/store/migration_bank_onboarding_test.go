@@ -24,10 +24,14 @@ func TestFreshDatabaseReachesOnboardingSchema(t *testing.T) {
 	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations`).Scan(&count); err != nil {
 		t.Fatal(err)
 	}
-	if count != 29 {
-		t.Fatalf("migration count = %d, want 29", count)
+	embedded, err := LoadMigrations()
+	if err != nil {
+		t.Fatal(err)
 	}
-	for version := 23; version <= 29; version++ {
+	if count != len(embedded) {
+		t.Fatalf("migration count = %d, embedded = %d", count, len(embedded))
+	}
+	for version := 23; version <= len(embedded); version++ {
 		var exists int
 		if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations WHERE version = ?`,
 			version).Scan(&exists); err != nil || exists != 1 {
@@ -48,8 +52,8 @@ func TestFreshDatabaseReachesOnboardingSchema(t *testing.T) {
 		Scan(&sources); err != nil {
 		t.Fatal(err)
 	}
-	if sources != 5 {
-		t.Fatalf("active import sources = %d, want 5 (Mandiri QRIS/BI_FAST + BRI QRIS/TRANSFER/BI_FAST)",
+	if sources != 6 {
+		t.Fatalf("active import sources = %d, want 6 (Mandiri QRIS/BI_FAST + BRI QRIS/TRANSFER/BI_FAST + Jago TRANSFER)",
 			sources)
 	}
 	var jagoDomains string
@@ -59,6 +63,21 @@ func TestFreshDatabaseReachesOnboardingSchema(t *testing.T) {
 	}
 	if strings.Contains(jagoDomains, ".example") || !strings.Contains(jagoDomains, "jago.com") {
 		t.Fatalf("jago seed domains = %s", jagoDomains)
+	}
+	var jagoTransferActive, jagoQRISActive int
+	var jagoEvidence string
+	if err := db.QueryRowContext(ctx, `SELECT active, evidence_ref FROM bank_import_sources
+		WHERE id = 'src_jago_transfer'`).Scan(&jagoTransferActive, &jagoEvidence); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRowContext(ctx, `SELECT active FROM bank_import_sources
+		WHERE id = 'src_jago_qris'`).Scan(&jagoQRISActive); err != nil {
+		t.Fatal(err)
+	}
+	if jagoTransferActive != 1 || jagoQRISActive != 0 ||
+		!strings.Contains(jagoEvidence, "jago-transfer") {
+		t.Fatalf("jago transfer active=%d qris=%d evidence=%q", jagoTransferActive,
+			jagoQRISActive, jagoEvidence)
 	}
 
 	for _, column := range []struct {
@@ -70,6 +89,7 @@ func TestFreshDatabaseReachesOnboardingSchema(t *testing.T) {
 		{"transactions", "method_code"},
 		{"summaries", "bank_id"},
 		{"analyses", "bank_id"},
+		{"import_skipped", "bank_id"},
 	} {
 		if !columnExists(t, db, column.table, column.name) {
 			t.Fatalf("%s.%s missing", column.table, column.name)
@@ -77,7 +97,7 @@ func TestFreshDatabaseReachesOnboardingSchema(t *testing.T) {
 	}
 	for _, table := range []string{"bank_catalog", "user_banks", "bank_import_sources",
 		"notification_preferences", "device_registrations", "notification_events",
-		"notification_event_transactions", "notification_deliveries"} {
+		"notification_event_transactions", "notification_deliveries", "import_job_banks"} {
 		var exists int
 		if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM sqlite_master
 			WHERE type = 'table' AND name = ?`, table).Scan(&exists); err != nil || exists != 1 {
@@ -223,8 +243,12 @@ func TestUpgradeFrom022PreservesLegacyDataAndLeavesBanksNull(t *testing.T) {
 	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations`).Scan(&count); err != nil {
 		t.Fatal(err)
 	}
-	if count != 29 {
-		t.Fatalf("upgraded migrations = %d, want 29", count)
+	embedded, err := LoadMigrations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if count != len(embedded) {
+		t.Fatalf("upgraded migrations = %d, embedded = %d", count, len(embedded))
 	}
 	var txCount int
 	var total int64
@@ -314,8 +338,8 @@ func TestUpgradeFrom022PreservesLegacyDataAndLeavesBanksNull(t *testing.T) {
 	if err := db2.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations`).Scan(&after); err != nil {
 		t.Fatal(err)
 	}
-	if after != 29 {
-		t.Fatalf("second boot migrations = %d, want 29", after)
+	if after != len(embedded) {
+		t.Fatalf("second boot migrations = %d, embedded = %d", after, len(embedded))
 	}
 }
 

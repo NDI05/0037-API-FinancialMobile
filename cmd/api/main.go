@@ -146,6 +146,7 @@ func run() error {
 	// Delta push delivery is a separate opt-in transport. Without FCM configuration the durable
 	// notification_deliveries rows stay PENDING and no delivery success is claimed.
 	var pushCancel context.CancelFunc
+	var pushDone chan struct{}
 	if cfg.FCM.Enabled {
 		tokenSource, err := push.NewServiceAccountTokenSource(cfg.FCM.CredentialsJSON, nil)
 		if err != nil {
@@ -157,9 +158,13 @@ func run() error {
 		}
 		pushContext, cancel := context.WithCancel(context.Background())
 		pushCancel = cancel
+		pushDone = make(chan struct{})
 		pushWorker := &push.Worker{Store: storeLayer, Sender: sender, Log: logger,
 			Interval: cfg.FCM.WorkerInterval, MaxAttempts: cfg.FCM.MaxAttempts}
-		go pushWorker.Run(pushContext)
+		go func() {
+			defer close(pushDone)
+			pushWorker.Run(pushContext)
+		}()
 	}
 	// Durable recovery worker: reclaims jobs whose owning request/process died, applies the
 	// bounded transient-retry policy and sweeps orphaned reservations.
@@ -205,6 +210,15 @@ func run() error {
 	}
 	if pushCancel != nil {
 		pushCancel()
+	}
+	if pushDone != nil {
+		select {
+		case <-pushDone:
+		case <-time.After(5 * time.Second):
+			// The drain is idempotent; a stuck provider call is left to the next process rather
+			// than blocking shutdown forever. Unmarked deliveries stay PENDING/FAILED.
+			logger.Warn("push_worker_shutdown_timeout")
+		}
 	}
 	if gmailCoordinator != nil {
 		gmailCoordinator.Stop()

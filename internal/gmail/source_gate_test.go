@@ -149,17 +149,27 @@ func TestSourceGateRejectsSpoofedSenderWithCorrectBody(t *testing.T) {
 }
 
 func TestSourceGateRejectsInactiveSourceAndUnselectedBank(t *testing.T) {
-	t.Run("inactive Jago source", func(t *testing.T) {
+	t.Run("inactive BCA source", func(t *testing.T) {
 		f := newSyncFixture(t)
 		f.connect(t, "100")
 		if _, _, err := f.Store.AddUserBank(context.Background(), f.Owner,
-			store.BankSelection{CatalogID: "bank_jago"}); err != nil {
+			store.BankSelection{CatalogID: "bank_bca"}); err != nil {
 			t.Fatal(err)
 		}
-		setFixtureDomains(t, f.Store, "bank_jago", "jago.com.example")
-		candidate := candidateForRaw(t, f, loadV03FixtureRaw(t, "jago-payment.eml"), "jago-pay")
+		// Jago TRANSFER is active after migration 031, so this test uses a synthetic inactive
+		// catalog source that no activation change can turn on.
+		if _, err := f.Store.DB.Exec(`INSERT INTO bank_import_sources
+			(id, catalog_id, method_code, sender_domains, template_version, active, created_at,
+			 updated_at)
+			VALUES ('src_test_bca_inactive', 'bank_bca', 'TRANSFER', '["bca.co.id.example"]',
+			        'gmail-bca-v1', 0, ?, ?)`,
+			f.Now.Format(time.RFC3339Nano), f.Now.Format(time.RFC3339Nano)); err != nil {
+			t.Fatal(err)
+		}
+		candidate := candidateForRaw(t, f, rawEmailFrom("BCA <no-reply@bca.co.id.example>",
+			"Pembayaran Berhasil!", livinDebitBody), "bca-inactive")
 		if candidate.Status != "UNRESOLVED" || candidate.Reason != ReasonInactiveSource {
-			t.Fatalf("inactive Jago = %+v", candidate)
+			t.Fatalf("inactive BCA = %+v", candidate)
 		}
 	})
 	t.Run("BRI active but not selected", func(t *testing.T) {
@@ -282,13 +292,15 @@ func TestNoEligibleSourceDoesNotScan(t *testing.T) {
 				t.Fatal(err)
 			}
 		}},
-		{"only inactive Jago selected", func(t *testing.T, f *syncFixture) {
+		{"only manual-only bank selected", func(t *testing.T, f *syncFixture) {
 			if _, err := f.Store.DB.Exec(`DELETE FROM user_banks WHERE owner_id = ?`,
 				f.Owner); err != nil {
 				t.Fatal(err)
 			}
+			// BCA has no seeded import source, so it stays manual-only even after Jago TRANSFER
+			// activation.
 			if _, _, err := f.Store.AddUserBank(context.Background(), f.Owner,
-				store.BankSelection{CatalogID: "bank_jago"}); err != nil {
+				store.BankSelection{CatalogID: "bank_bca"}); err != nil {
 				t.Fatal(err)
 			}
 		}},
@@ -321,25 +333,36 @@ func TestBackfillAndDeltaShareTheSourceGate(t *testing.T) {
 	f := newSyncFixture(t)
 	connection := f.connect(t, "100")
 	if _, _, err := f.Store.AddUserBank(context.Background(), f.Owner,
-		store.BankSelection{CatalogID: "bank_jago"}); err != nil {
+		store.BankSelection{CatalogID: "bank_bca"}); err != nil {
 		t.Fatal(err)
 	}
-	setFixtureDomains(t, f.Store, "bank_jago", "jago.com.example")
-	jagoRaw := loadV03FixtureRaw(t, "jago-payment.eml")
+	// BCA has no seeded source; this synthetic row stays inactive so the gate rejects the sender
+	// before either backfill or delta can import it. Mandiri remains selected, keeping the gate
+	// eligible and making the shared-gate assertion meaningful.
+	if _, err := f.Store.DB.Exec(`INSERT INTO bank_import_sources
+		(id, catalog_id, method_code, sender_domains, template_version, active, created_at,
+		 updated_at)
+		VALUES ('src_test_bca_inactive_gate', 'bank_bca', 'TRANSFER', '["bca.co.id.example"]',
+		        'gmail-bca-v1', 0, ?, ?)`,
+		f.Now.Format(time.RFC3339Nano), f.Now.Format(time.RFC3339Nano)); err != nil {
+		t.Fatal(err)
+	}
+	bcaRaw := rawEmailFrom("BCA <no-reply@bca.co.id.example>", "Pembayaran Berhasil!",
+		livinDebitBody)
 
-	f.Provider.Pages = []MessageList{{Messages: []MessageRef{{ID: "jago-b"}}}}
-	f.Provider.RawByID = map[string]RawMessage{"jago-b": {ID: "jago-b", Raw: jagoRaw}}
+	f.Provider.Pages = []MessageList{{Messages: []MessageRef{{ID: "bca-b"}}}}
+	f.Provider.RawByID = map[string]RawMessage{"bca-b": {ID: "bca-b", Raw: bcaRaw}}
 	if _, err := f.Service.importMonthPages(context.Background(), connection, "access-1",
 		"2026-11", "", "gate", "", func(pageProgress) error { return nil }); err != nil {
 		t.Fatal(err)
 	}
-	f.Provider.HistoryPages = []HistoryPage{{MessageIDs: []string{"jago-d"}, LatestHistoryID: "950"}}
-	f.Provider.RawByID["jago-d"] = RawMessage{ID: "jago-d", Raw: jagoRaw}
+	f.Provider.HistoryPages = []HistoryPage{{MessageIDs: []string{"bca-d"}, LatestHistoryID: "950"}}
+	f.Provider.RawByID["bca-d"] = RawMessage{ID: "bca-d", Raw: bcaRaw}
 	if err := f.Service.runDelta(context.Background(), connection, "access-1"); err != nil {
 		t.Fatal(err)
 	}
 	if got := f.transactionCount(t); got != 0 {
-		t.Fatalf("inactive Jago imported %d transactions", got)
+		t.Fatalf("inactive BCA imported %d transactions", got)
 	}
 	rows, err := f.Store.DB.Query(`SELECT reason_code FROM import_skipped WHERE owner_id = ?
 		ORDER BY created_at, id`, f.Owner)

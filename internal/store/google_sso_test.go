@@ -23,19 +23,23 @@ func newSSOStore(t *testing.T) (*Store, context.Context) {
 	return New(db, make([]byte, 32), 1), ctx
 }
 
-func TestSchemaHasExactly29Migrations(t *testing.T) {
+func TestSchemaHasExpectedMigrations(t *testing.T) {
 	ctx := context.Background()
 	db, err := Open(ctx, config.Database{URL: "file:" + filepath.Join(t.TempDir(), "pam.db")})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer db.Close()
+	embedded, err := LoadMigrations()
+	if err != nil {
+		t.Fatal(err)
+	}
 	var count int
 	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations`).Scan(&count); err != nil {
 		t.Fatal(err)
 	}
-	if count != 29 {
-		t.Fatalf("migration count = %d, want 29", count)
+	if count != len(embedded) {
+		t.Fatalf("migration count = %d, embedded = %d", count, len(embedded))
 	}
 }
 
@@ -82,8 +86,12 @@ func TestUpgradeFrom020AppliesGoogleSSO(t *testing.T) {
 	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations`).Scan(&count); err != nil {
 		t.Fatal(err)
 	}
-	if count != 29 {
-		t.Fatalf("upgraded migrations = %d, want 29", count)
+	embedded, err := LoadMigrations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if count != len(embedded) {
+		t.Fatalf("upgraded migrations = %d, embedded = %d", count, len(embedded))
 	}
 	s := New(db, make([]byte, 32), 1)
 	owner := OwnerIDForEmail("upgrade@example.test")

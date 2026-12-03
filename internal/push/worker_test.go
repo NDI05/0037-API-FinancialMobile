@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -15,6 +16,7 @@ type fakeDeliveryStore struct {
 	sent      []string
 	failed    []failedCall
 	sentCalls int
+	dueCalls  atomic.Int32
 }
 
 type failedCall struct {
@@ -26,6 +28,7 @@ type failedCall struct {
 
 func (f *fakeDeliveryStore) DueNotificationDeliveries(_ context.Context, _ time.Time,
 	_ int) ([]store.DueNotificationDelivery, error) {
+	f.dueCalls.Add(1)
 	return f.due, nil
 }
 
@@ -139,6 +142,33 @@ func TestDrainCancelsPermanentFailureAndExhaustedAttempts(t *testing.T) {
 			t.Fatalf("result = %+v, failed = %+v", result, deliveries.failed)
 		}
 	})
+}
+
+func TestRunStopsWhenContextIsCancelled(t *testing.T) {
+	deliveries := &fakeDeliveryStore{}
+	worker := &Worker{Store: deliveries, Sender: &fakeSender{}, Interval: time.Hour}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		worker.Run(ctx)
+	}()
+	// Run drains once immediately; cancel after that first drain has had a chance to finish.
+	deadline := time.After(2 * time.Second)
+	for deliveries.dueCalls.Load() == 0 {
+		select {
+		case <-deadline:
+			t.Fatal("Run did not perform the initial drain")
+		default:
+			time.Sleep(time.Millisecond)
+		}
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Run did not return after cancellation")
+	}
 }
 
 func TestNotificationForCountNeverCarriesFinancialDetail(t *testing.T) {

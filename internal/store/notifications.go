@@ -274,6 +274,11 @@ func (s *Store) NotifyImported(ctx context.Context, ownerID string, transactionI
 		eventID, ownerID); err != nil {
 		return err
 	}
+	// A delta event with no eligible device has no delivery work. Finish it now instead of leaving
+	// a PENDING event that can never drain. With one or more rows this is a no-op.
+	if err := finishNotificationEventTx(ctx, tx, ownerID, eventID); err != nil {
+		return err
+	}
 	return tx.Commit()
 }
 
@@ -348,7 +353,8 @@ func (s *Store) MarkNotificationDeliverySent(ctx context.Context, ownerID, event
 	if _, err := tx.ExecContext(ctx, `UPDATE notification_deliveries
 		SET state = 'SENT', attempts = attempts + 1, next_retry_at = NULL, sent_at = ?,
 			provider_ref = ?
-		WHERE owner_id = ? AND event_id = ? AND device_id = ?`,
+		WHERE owner_id = ? AND event_id = ? AND device_id = ?
+		  AND state IN ('PENDING', 'FAILED')`,
 		nowString(now), nullString(providerRef), ownerID, eventID, deviceID); err != nil {
 		return err
 	}
@@ -378,7 +384,8 @@ func (s *Store) MarkNotificationDeliveryFailed(ctx context.Context, ownerID, eve
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE notification_deliveries
 		SET state = ?, attempts = attempts + 1, next_retry_at = ?
-		WHERE owner_id = ? AND event_id = ? AND device_id = ?`,
+		WHERE owner_id = ? AND event_id = ? AND device_id = ?
+		  AND state IN ('PENDING', 'FAILED')`,
 		state, next, ownerID, eventID, deviceID); err != nil {
 		return err
 	}

@@ -179,9 +179,12 @@ func (s *Store) MonthRevision(ctx context.Context, ownerID, monthID string) (int
 // coverage reports the source coverage for one summary scope. The legacy all-banks scope keeps the
 // owner/month import state. A per-bank scope is bank-aware: a manual-only bank (no selected catalog
 // or no active import source) can never claim email completeness, so it reports PARTIAL when it has
-// rows and EMPTY otherwise. A bank with an active source uses the shared import-job state because
-// one multi-source scan may cover several banks; a completed scan is then meaningful for every
-// selected bank that has an active source.
+// rows and EMPTY otherwise.
+//
+// A bank with an active source reads only its own import_job_banks row for the latest job that
+// actually recorded that bank. A multi-source job can therefore end COMPLETE for Mandiri and EMPTY
+// for BRI in the same owner/month. Jobs written before per-bank accounting existed have no row and
+// fall back to manual coverage; they must never lend another bank's aggregate COMPLETE state.
 func (s *Store) coverage(ctx context.Context, ownerID, monthID, bankID string,
 	transactionCount int) (string, error) {
 	if bankID == "" {
@@ -206,7 +209,28 @@ func (s *Store) coverage(ctx context.Context, ownerID, monthID, bankID string,
 	if activeSources == 0 {
 		return manualCoverage(transactionCount), nil
 	}
-	return s.importCoverage(ctx, ownerID, monthID, transactionCount)
+	return s.bankImportCoverage(ctx, ownerID, monthID, bankID, transactionCount)
+}
+
+// bankImportCoverage uses the latest job that recorded a per-bank outcome for this owner, bank and
+// month. Ordering by the parent job's start time keeps a later scan authoritative even when the
+// per-bank row was updated earlier. No row means "not proven scanned" and falls back to manual.
+func (s *Store) bankImportCoverage(ctx context.Context, ownerID, monthID, bankID string,
+	transactionCount int) (string, error) {
+	row := s.DB.QueryRowContext(ctx, `SELECT ijb.state
+		FROM import_job_banks ijb
+		JOIN import_jobs ij ON ij.owner_id = ijb.owner_id AND ij.id = ijb.job_id
+		WHERE ijb.owner_id = ? AND ijb.bank_id = ? AND ij.month_id = ?
+		ORDER BY ij.started_at DESC, ij.rowid DESC LIMIT 1`,
+		ownerID, bankID, monthID)
+	var state string
+	if err := row.Scan(&state); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return manualCoverage(transactionCount), nil
+		}
+		return "", err
+	}
+	return importStateCoverage(state, transactionCount), nil
 }
 
 func manualCoverage(transactionCount int) string {
@@ -228,21 +252,27 @@ func (s *Store) importCoverage(ctx context.Context, ownerID, monthID string,
 		}
 		return "", err
 	}
+	return importStateCoverage(state, transactionCount), nil
+}
+
+// importStateCoverage maps one import state to the summary vocabulary. A completed job with no row
+// for this scope is EMPTY; a failure with already-imported rows is PARTIAL, otherwise FAILED.
+func importStateCoverage(state string, transactionCount int) string {
 	switch state {
 	case "COMPLETE":
 		if transactionCount > 0 {
-			return "COMPLETE", nil
+			return "COMPLETE"
 		}
-		return "EMPTY", nil
+		return "EMPTY"
 	case "EMPTY":
-		return "EMPTY", nil
+		return "EMPTY"
 	case "FAILED", "PERMISSION_REQUIRED":
 		if transactionCount > 0 {
-			return "PARTIAL", nil
+			return "PARTIAL"
 		}
-		return "FAILED", nil
+		return "FAILED"
 	default:
-		return "PARTIAL", nil
+		return "PARTIAL"
 	}
 }
 
