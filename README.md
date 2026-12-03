@@ -1,15 +1,21 @@
-# PAM Backend — Go service
+# Backend Finance Mobile
 
-Repo backend Go resmi untuk PAM. Kode aplikasi ada di `cmd/` dan `internal/`; dokumen produk, kontrak, operasi, dan laporan dipisahkan di `docs/`.
+Repositori layanan Go untuk Finance Mobile. Kode aplikasi ada di `cmd/` dan `internal/`; dokumen produk, kontrak, operasi, dan laporan dipisahkan di `docs/`.
 
 - Proyek Android: [NDI05/0037_FinancialMobile](https://github.com/NDI05/0037_FinancialMobile)
 - Register revisi Android: [SRS dan keputusan produk](https://github.com/NDI05/0037_FinancialMobile/blob/main/docs/product/SRS_PROJECT_REVISION_REGISTER.md) · kandidat SRS v0.8: [DOCX](https://github.com/NDI05/0037_FinancialMobile/blob/main/docs/specifications/PAM_SRS_v0.8_Personal_Finance.docx) / [PDF](https://github.com/NDI05/0037_FinancialMobile/blob/main/docs/specifications/PAM_SRS_v0.8_Personal_Finance.pdf)
 - Kontrak endpoint yang dipelihara: [Gmail API](docs/specifications/contracts/GMAIL_API_CONTRACT.md) dan [Google SSO](docs/specifications/contracts/GOOGLE_SSO_CONTRACT.md)
 - Riwayat kerja: [progres](docs/reports/progress/PROGRESS.md) · [sprint](docs/reports/sprints/SPRINTS.md)
 
-## Baseline kebutuhan dan kode saat ini
+## Backend Finance Mobile v0.3
 
-SRS v0.7 adalah baseline yang sudah dikumpulkan menurut register revisi Android. Register bertanggal 30 November 2026 dan kandidat SRS v0.8 mengumpulkan kebutuhan revisi. Kandidat DOCX/PDF belum berarti revisi itu telah disahkan, dan tidak membuktikan fitur sudah dibuat.
+Branch `feat/finance-mobile-v03` pada `a6be509` sudah diverifikasi untuk pengujian HTTP
+lokal. SRS Finance Mobile v0.3 di workspace Android menjadi acuan produk. Dokumen lama
+di bawah membantu menelusuri riwayat pengembangan.
+
+- [Mulai menguji API dan Swagger](docs/specifications/contracts/FINANCE_MOBILE_V03_OPENAPI.md)
+- [Bukti kesiapan backend v0.3](docs/reports/evidence/BACKEND_ANDROID_READINESS_2026-12-03.md)
+- [Bukti pengujian Gmail langsung sebelumnya](docs/reports/evidence/LIVE_VALIDATION_V03_2026-12-03.md)
 
 Branch fitur v0.3 menjalankan perilaku berikut:
 
@@ -18,7 +24,7 @@ Branch fitur v0.3 menjalankan perilaku berikut:
 - Transaksi, ringkasan, dan analisis memiliki dimensi bank pilihan (`bankId`); katalog bank, pengelolaan bank pemilik, coverage impor per bank, dan event notifikasi delta tersedia di backend. Widget Android belum termasuk tahap backend ini.
 - Sinkronisasi Gmail berjalan dengan polling sebagai default; Pub/Sub tersedia hanya sebagai mode rollback opt-in. Transport FCM bersifat opt-in dan tidak mengklaim pengiriman tanpa service account.
 
-Anggap keputusan revisi sebagai **incoming scope** sampai pemilik mengesahkan revisi SRS dan acceptance. Sebelum menyatakan perilaku layanan, cocokkan source, migrasi, test, dan kontrak endpoint yang relevan. Dokumen konsolidasi API v0.4 lama adalah draf review historis, disimpan di [arsip](docs/archive/legacy/API_CONTRACT_v0.4_REVIEW_DRAFT.md); dokumen itu bukan kontrak lengkap runtime saat ini.
+Dokumen konsolidasi API v0.4 lama adalah draf review historis, disimpan di [arsip](docs/archive/legacy/API_CONTRACT_v0.4_REVIEW_DRAFT.md); dokumen itu bukan kontrak lengkap runtime saat ini.
 
 ## Progres mingguan (Weekly Progress)
 
@@ -70,7 +76,7 @@ set -a; . ./.env; set +a
 
 Gmail memakai Gmail API dengan scope baca saja (`gmail.readonly`). Mode `polling` adalah default dan membaca delta secara berkala selama proses backend berjalan. Backfill memakai jendela maksimum 12 bulan. Sinkron manual menambahkan pekerjaan durable; ia tidak menjalankan impor sinkron di request. Pub/Sub/`users.watch` hanya aktif bila `GMAIL_MODE=push` dan konfigurasi terkait tersedia.
 
-Google SSO memverifikasi ID token dan menerbitkan sesi PAM. Profil rilis bersifat Google-only: `APP_ENV=production` menolak konfigurasi tanpa Google SSO dan menolak `AUTH_PASSWORD_ENABLED=true`; rute password lama menjawab `404`. Profil development/test dapat mempertahankan `AUTH_PASSWORD_ENABLED=true` untuk fixture dan UAT. Perilaku terbaru dan keterbatasan per endpoint tercatat di [kontrak SSO](docs/specifications/contracts/GOOGLE_SSO_CONTRACT.md) dan [kontrak Gmail](docs/specifications/contracts/GMAIL_API_CONTRACT.md).
+Google SSO memverifikasi ID token dan menerbitkan sesi Finance Mobile. Profil rilis bersifat Google-only: `APP_ENV=production` menolak konfigurasi tanpa Google SSO dan menolak `AUTH_PASSWORD_ENABLED=true`; rute password lama menjawab `404`. Profil development/test dapat mempertahankan `AUTH_PASSWORD_ENABLED=true` untuk fixture dan UAT. Perilaku terbaru dan keterbatasan per endpoint tercatat di [kontrak SSO](docs/specifications/contracts/GOOGLE_SSO_CONTRACT.md) dan [kontrak Gmail](docs/specifications/contracts/GMAIL_API_CONTRACT.md).
 
 ## Deploy
 

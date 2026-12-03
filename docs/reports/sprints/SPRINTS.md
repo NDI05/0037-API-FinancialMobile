@@ -144,3 +144,5 @@ Bukti: [`GMAIL_JAGO_FOLLOWUP_2026-12-03.md`](../evidence/GMAIL_JAGO_FOLLOWUP_202
 | Batas | URL publik, deploy, Android device UAT, aktivasi Jago, dan data produksi belum dijalankan. | Menunggu otorisasi |
 
 Bukti: [`BACKEND_ANDROID_READINESS_2026-12-03.md`](../evidence/BACKEND_ANDROID_READINESS_2026-12-03.md).
+
+Panduan [uji API dan Swagger](../../specifications/contracts/FINANCE_MOBILE_V03_OPENAPI.md) mencatat profil rilis Google-only, contoh onboarding dan selisih base URL port 18094. Verifikasi dokumentasi tidak memperluas hasil uji provider.
