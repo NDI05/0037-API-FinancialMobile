@@ -6,7 +6,7 @@
     "description": "Runtime contract for the PAM/Finance Mobile Go backend. Generated from the route table in internal/httpapi/server.go and validated by TestOpenAPICoversActualRoutes. Synthetic examples only; no production data.",
     "contact": {"name": "PAM backend"}
   },
-  "servers": [{"url": "http://localhost:8080", "description": "Local/QA only"}],
+  "servers": [{"url": "/", "description": "Current API host"}],
   "tags": [
     {"name": "Health"},
     {"name": "Auth"},

@@ -215,12 +215,20 @@ func TestOpenAPIDocumentAndSwaggerUIAreServed(t *testing.T) {
 	if contentType := response.Header.Get("Content-Type"); !strings.HasPrefix(contentType, "application/json") {
 		t.Fatalf("openapi content-type = %q", contentType)
 	}
-	var served map[string]any
+	var served struct {
+		OpenAPI string `json:"openapi"`
+		Servers []struct {
+			URL string `json:"url"`
+		} `json:"servers"`
+	}
 	if err := json.Unmarshal(body, &served); err != nil {
 		t.Fatalf("served spec is not JSON: %v", err)
 	}
-	if served["openapi"] != "3.0.3" {
-		t.Fatalf("served spec version = %v", served["openapi"])
+	if served.OpenAPI != "3.0.3" {
+		t.Fatalf("served spec version = %s", served.OpenAPI)
+	}
+	if len(served.Servers) != 1 || served.Servers[0].URL != "/" {
+		t.Fatalf("Swagger must send requests to the same host and port: %+v", served.Servers)
 	}
 
 	response, err = http.Get(h.server.URL + "/docs")

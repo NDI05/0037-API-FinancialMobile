@@ -202,7 +202,7 @@ diperlukan, harus berupa migrasi idempoten terpisah dengan otorisasi pemilik.
 
 | Metode | Path | Catatan |
 | --- | --- | --- |
-| `POST` | `/v1/auth/google/nonce` | Nonce sekali pakai sebelum meminta ID token |
+| `GET` | `/v1/auth/google/nonce` | Nonce sekali pakai sebelum meminta ID token |
 | `POST` | `/v1/auth/google` | Body `{idToken, nonce}`; sesi baru bisa `onboarding` |
 | `POST` | `/v1/auth/google/link` | Menautkan identitas Google ke sesi |
 | `POST` | `/v1/sessions/refresh` | Rotasi refresh family |
@@ -237,7 +237,7 @@ Contoh request/response lengkap ada di kontrak dan Swagger. Semua rute terlindun
 - Base URL Android: `http://127.0.0.1:18094` hanya untuk UAT lokal; URL HTTPS publik belum tersedia.
 - Google: Web Client ID backend dipakai Android sebagai `serverClientId`; alur nonce → ID token →
   `POST /v1/auth/google`.
-- Gmail: redirect backend dan deep link `pam://gmail/connect` (lihat kontrak Gmail).
+- Gmail: redirect backend dan deep link `pam://gmail/connected` (lihat kontrak Gmail).
 - FCM: `google-services.json` Android, project ID + service account backend, izin notifikasi runtime.
 - Release build: `AUTH_PASSWORD_ENABLED=false`, `GOOGLE_SSO_ENABLED=true`, access TTL ≤900 detik.
 

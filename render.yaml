@@ -28,6 +28,8 @@ services:
         sync: false
       - key: JWT_SECRET
         sync: false
+      - key: REFRESH_PEPPER
+        sync: false
       - key: DATA_ENCRYPTION_KEY
         sync: false
       - key: GOOGLE_SSO_ENABLED
