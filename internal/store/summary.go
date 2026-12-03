@@ -237,11 +237,16 @@ func manualCoverage(transactionCount int) string {
 	return "EMPTY"
 }
 
+// importCoverage is the legacy all-bank path. Like bankImportCoverage, it must ignore incremental
+// delta/late-arrival jobs: those add rows for an event window and never prove that the complete
+// month was scanned. Without the filter a single delta tick could promote a PARTIAL month to
+// COMPLETE and overstate coverage (FR-33, FR-96, BR-05).
 func (s *Store) importCoverage(ctx context.Context, ownerID, monthID string,
 	transactionCount int) (string, error) {
 	row := s.DB.QueryRowContext(ctx, `SELECT state FROM import_jobs
-		WHERE owner_id = ? AND month_id = ? ORDER BY started_at DESC, rowid DESC LIMIT 1`,
-		ownerID, monthID)
+		WHERE owner_id = ? AND month_id = ? AND template_version <> ?
+		ORDER BY started_at DESC, rowid DESC LIMIT 1`,
+		ownerID, monthID, GmailIncrementalImportTemplateVersion)
 	var state string
 	if err := row.Scan(&state); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {

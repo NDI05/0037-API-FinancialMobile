@@ -132,6 +132,75 @@ func TestPerBankCoverageUsesJobBankOutcome(t *testing.T) {
 	}
 }
 
+// A delta job is an event window, not a complete month scan. The legacy all-bank summary must keep
+// the coverage of the latest full job even when a newer delta job is COMPLETE; otherwise one tick
+// silently promotes PARTIAL to COMPLETE (FR-33, FR-96, BR-05).
+func TestAllBankCoverageIgnoresIncrementalDelta(t *testing.T) {
+	s, ctx := newSSOStore(t)
+	now := time.Now().UTC()
+	account, err := s.CreateAccount(ctx, "coverage-delta@example.test", "Coverage Delta",
+		testBankDigest(), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mandiri, _, err := s.AddUserBank(ctx, account.OwnerID, BankSelection{CatalogID: "bank_mandiri"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	month := monthIDFor(now)
+	if _, err := s.CreateTransaction(ctx, account.OwnerID, TransactionInput{
+		Direction: "DEBIT", Source: "MANUAL", BankID: mandiri.BankID, AmountMinor: 2_500_000,
+		EventAt: now, Description: "synthetic manual row",
+	}, now); err != nil {
+		t.Fatal(err)
+	}
+	// The last full-month scan failed. With a transaction present the legacy summary is PARTIAL.
+	failed, err := s.CreateImportJob(ctx, account.OwnerID, month, "gmail-multi-source-v1", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.FinalizeImportJob(ctx, account.OwnerID, failed.ID, "FAILED", "synthetic", now); err != nil {
+		t.Fatal(err)
+	}
+	before, err := s.ComputeSummary(ctx, account.OwnerID, month, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if before.Coverage != "PARTIAL" {
+		t.Fatalf("all-bank coverage before delta = %s, want PARTIAL", before.Coverage)
+	}
+
+	// A newer COMPLETE delta must not upgrade the legacy all-bank coverage.
+	incrementalAt := now.Add(time.Second)
+	delta, err := s.CreateImportJob(ctx, account.OwnerID, month,
+		GmailIncrementalImportTemplateVersion, incrementalAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	candidates := []ImportCandidate{{
+		Fingerprint: strings.Repeat("d", 32), Status: "PARSED", Direction: "DEBIT",
+		AmountMinor: 1_000_000, EventAt: incrementalAt, BankID: mandiri.BankID,
+		MethodCode: MethodQRIS, ParserVersion: "gmail-livin-v3", Description: "synthetic delta row",
+	}}
+	if _, _, _, err := s.ImportBatch(ctx, account.OwnerID, delta.ID, "delta-coverage-p0",
+		"delta-coverage-hash", 0, candidates, incrementalAt); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.FinalizeImportJob(ctx, account.OwnerID, delta.ID, "COMPLETE", "", incrementalAt); err != nil {
+		t.Fatal(err)
+	}
+	after, err := s.ComputeSummary(ctx, account.OwnerID, month, incrementalAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.Coverage != "PARTIAL" {
+		t.Fatalf("incremental delta promoted all-bank coverage to %s, want PARTIAL", after.Coverage)
+	}
+	if after.TransactionCount != 2 {
+		t.Fatalf("all-bank transaction count = %d, want 2", after.TransactionCount)
+	}
+}
+
 // Migration 032 holds both Jago sources after 031 briefly activated TRANSFER. A fresh install must
 // never advertise Jago as import-capable until live OAuth/mailbox proof and owner authorization
 // exist; QRIS stays held for the separate unproven-status reason.
