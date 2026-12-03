@@ -222,3 +222,24 @@ Bukti: [`LIVE_CLOSURE_2026-12-03.md`](../evidence/LIVE_CLOSURE_2026-12-03.md),
 - Pemilik menyetujui Transfer dan cakupan awal QRIS tip nol. Migrasi `034` mengaktifkan dua sumber dengan templat yang telah diverifikasi. QRIS bertip menunggu bukti total debit.
 - Kandidat harus diverifikasi pada database baru dan upgrade dari `033`. Sebelum rilis, verifikasi juga cakupan historis Jago pada akun yang sudah menyelesaikan backfill sebelum aktivasi.
 - Uji email DELTA baru, notifikasi Android sesuai AC11, dan pencocokan OpenAPI dari versi deploy tetap menjadi syarat lampiran SRS final.
+
+## Penutupan AC11 FCM — 4 Desember 2026 WIB
+
+| Area | Hasil | Status |
+| --- | --- | --- |
+| Kode backend | `79da7f7` pada `feat/fm-fcm-ac11`: teks generik selaras Android dan `click_action` sistem. | PASS |
+| Kode Android | `146e486` pada `feat/fm-fcm-ac11-android`: intent filter tap sistem dan target cold start ditahan selama gate `Loading`. | PASS |
+| Foreground | Event DELTA `SENT` `attempts=1`; notifikasi lokal id `4201`; judul/body generik; tap membuka `Transaksi`. | PASS |
+| Background | Event DELTA `SENT` `attempts=1`; notifikasi sistem generik; tap membuka `Transaksi`. | PASS |
+| Activity tertutup | Proses/activity tidak aktif sebelum event; notifikasi sistem generik; tap cold-launch membuka `Transaksi`. | PASS |
+| Force-stop | Delivery `SENT` `attempts=1`; tidak ada record notifikasi; aplikasi tidak dimulai. Android menahan FCM sampai aplikasi dibuka. | PASS as-is / tidak dijamin |
+| Teks dan privasi | Tunggal `Transaksi baru tercatat`; grup `N transaksi baru tercatat`; tidak ada nominal/merchant/email/rekening di notifikasi. | PASS |
+| Opt-in dan izin | Preferensi server mati atau `POST_NOTIFICATIONS` dicabut menahan tampilan tanpa menahan impor; aktif kembali menampilkan notifikasi. | PASS |
+| Tap routing | Tap foreground/background/cold start ke `Transaksi`; intent `TRANSACTION_ID` hilang tidak crash dan tetap di daftar aman. | PASS |
+| Replay/restart/dedupe | Replay `seen=1 imported=0 duplicate=1`; restart `PENDING`→`SENT`; dua instance berbagi DB menghasilkan 1 request. | PASS |
+| Verifikasi | `gofmt` kosong; `build`, `vet`, `test ./... -count=1` PASS (13 paket tes + 3 tanpa tes). 15 event fixture, 16 transaksi, 20 delivery `SENT`. | PASS |
+| Batas | Fixture sintetis, emulator, token OAuth UAT berumur pendek; email bank asli dan ponsel fisik NOT RUN. | Sebagian |
+
+Bukti: [`LIVE_FCM_AC11_2026-12-04.md`](../evidence/LIVE_FCM_AC11_2026-12-04.md).
+Push branch backend dan Android sudah diverifikasi; merge/deploy menunggu otorisasi.
+
