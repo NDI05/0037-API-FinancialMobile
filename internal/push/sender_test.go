@@ -33,7 +33,7 @@ func TestFCMSenderPostsNotificationAndReturnsProviderRef(t *testing.T) {
 		t.Fatal(err)
 	}
 	ref, err := sender.Send(context.Background(), "device-token", Notification{
-		Title: "Transaksi baru tercatat", Body: "2 transaksi baru tercatat.",
+		Title: "Transaksi baru tercatat", Body: "Buka Finance Mobile untuk melihat detail",
 		Data: map[string]string{"type": "DELTA", "eventId": "ntf_1"},
 	})
 	if err != nil {
@@ -50,13 +50,14 @@ func TestFCMSenderPostsNotificationAndReturnsProviderRef(t *testing.T) {
 		t.Fatalf("message = %#v", message)
 	}
 	notification := message["notification"].(map[string]any)
-	if notification["body"] != "2 transaksi baru tercatat." {
+	if notification["body"] != "Buka Finance Mobile untuk melihat detail" {
 		t.Fatalf("notification = %#v", notification)
 	}
 	android := message["android"].(map[string]any)
 	androidNotification := android["notification"].(map[string]any)
-	if androidNotification["channel_id"] != "pam_transaction_new" {
-		t.Fatalf("android channel = %#v", androidNotification)
+	if androidNotification["channel_id"] != "pam_transaction_new" ||
+		androidNotification["click_action"] != "com.pam.recap.action.OPEN_TRANSACTIONS" {
+		t.Fatalf("android notification = %#v", androidNotification)
 	}
 }
 
