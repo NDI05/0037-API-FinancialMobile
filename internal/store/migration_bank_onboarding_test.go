@@ -24,8 +24,8 @@ func TestFreshDatabaseReachesOnboardingSchema(t *testing.T) {
 	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations`).Scan(&count); err != nil {
 		t.Fatal(err)
 	}
-	if count != 34 {
-		t.Fatalf("migration count = %d, want 34", count)
+	if count != 35 {
+		t.Fatalf("migration count = %d, want 35", count)
 	}
 	for version := 23; version <= 32; version++ {
 		var exists int
@@ -224,8 +224,8 @@ func TestUpgradeFrom022PreservesLegacyDataAndLeavesBanksNull(t *testing.T) {
 	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations`).Scan(&count); err != nil {
 		t.Fatal(err)
 	}
-	if count != 34 {
-		t.Fatalf("upgraded migrations = %d, want 34", count)
+	if count != 35 {
+		t.Fatalf("upgraded migrations = %d, want 35", count)
 	}
 	var txCount int
 	var total int64
@@ -315,8 +315,8 @@ func TestUpgradeFrom022PreservesLegacyDataAndLeavesBanksNull(t *testing.T) {
 	if err := db2.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations`).Scan(&after); err != nil {
 		t.Fatal(err)
 	}
-	if after != 34 {
-		t.Fatalf("second boot migrations = %d, want 34", after)
+	if after != 35 {
+		t.Fatalf("second boot migrations = %d, want 35", after)
 	}
 }
 

@@ -1105,7 +1105,41 @@ func (s *Service) backfillPending(ctx context.Context, connection store.GmailCon
 			return true
 		}
 	}
-	return false
+	_, pending, err := s.nextBankBackfill(ctx, connection, now)
+	return err == nil && pending
+}
+
+// nextBankBackfill selects the newest completed month that still lacks terminal coverage for one
+// bank. Only months whose legacy all-bank scan is complete are eligible: an incomplete month scan
+// already covers every currently active bank and will create that coverage itself.
+func (s *Service) nextBankBackfill(ctx context.Context, connection store.GmailConnection,
+	now time.Time) (store.BankBackfillTarget, bool, error) {
+	months := s.backfillMonths(now)
+	if len(months) == 0 {
+		return store.BankBackfillTarget{}, false, nil
+	}
+	since, _ := monthWindow(months[len(months)-1])
+	completed, err := s.Store.CompletedGmailBackfillMonths(ctx, connection.OwnerID, since)
+	if err != nil {
+		return store.BankBackfillTarget{}, false, err
+	}
+	eligible := make([]string, 0, len(months))
+	for _, month := range months {
+		if completed[month] {
+			eligible = append(eligible, month)
+		}
+	}
+	if len(eligible) == 0 {
+		return store.BankBackfillTarget{}, false, nil
+	}
+	targets, err := s.Store.MissingBankBackfillMonths(ctx, connection.OwnerID, eligible)
+	if err != nil {
+		return store.BankBackfillTarget{}, false, err
+	}
+	if len(targets) == 0 {
+		return store.BankBackfillTarget{}, false, nil
+	}
+	return targets[0], true, nil
 }
 
 func (s *Service) nextBackfillMonth(ctx context.Context, connection store.GmailConnection,

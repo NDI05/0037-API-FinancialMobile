@@ -97,8 +97,8 @@ func TestUpgradeFrom029KeepsLegacyCoverageSafeAndActivatesJagoSources(t *testing
 	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations`).Scan(&count); err != nil {
 		t.Fatal(err)
 	}
-	if count != 34 {
-		t.Fatalf("upgraded migrations = %d, want 34", count)
+	if count != 35 {
+		t.Fatalf("upgraded migrations = %d, want 35", count)
 	}
 	var jobBankRows int
 	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM import_job_banks
@@ -156,8 +156,8 @@ func TestUpgradeFrom029KeepsLegacyCoverageSafeAndActivatesJagoSources(t *testing
 	if err := db2.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations`).Scan(&after); err != nil {
 		t.Fatal(err)
 	}
-	if after != 34 {
-		t.Fatalf("second boot migrations = %d, want 34", after)
+	if after != 35 {
+		t.Fatalf("second boot migrations = %d, want 35", after)
 	}
 	assertJagoSourcesActive(t, db2)
 	var bankIDAfter, methodCodeAfter sql.NullString
@@ -181,16 +181,18 @@ type importSourceState struct {
 	CatalogID       string
 	MethodCode      string
 	TemplateVersion string
+	SenderDomains   string
+	UpdatedAt       string
 }
 
 func readImportSource(t *testing.T, db *sql.DB, id string) importSourceState {
 	t.Helper()
 	var state importSourceState
 	if err := db.QueryRowContext(context.Background(), `SELECT active, activated_at,
-		COALESCE(evidence_ref, ''), catalog_id, method_code, template_version
-		FROM bank_import_sources WHERE id = ?`, id).Scan(&state.Active, &state.ActivatedAt,
-		&state.EvidenceRef, &state.CatalogID, &state.MethodCode,
-		&state.TemplateVersion); err != nil {
+		COALESCE(evidence_ref, ''), catalog_id, method_code, template_version, sender_domains,
+		updated_at FROM bank_import_sources WHERE id = ?`, id).Scan(&state.Active,
+		&state.ActivatedAt, &state.EvidenceRef, &state.CatalogID, &state.MethodCode,
+		&state.TemplateVersion, &state.SenderDomains, &state.UpdatedAt); err != nil {
 		t.Fatalf("read import source %s: %v", id, err)
 	}
 	return state
@@ -206,8 +208,9 @@ func assertJagoSourcesActive(t *testing.T, db *sql.DB) {
 		{"src_jago_qris", "QRIS", "LIVE_CLOSURE_2026-12-03.md#31-qris-desember-2026"},
 	} {
 		state := readImportSource(t, db, want.id)
-		if state.Active != 1 || !state.ActivatedAt.Valid {
-			t.Fatalf("%s active=%d activatedAt=%v, want active with timestamp",
+		if state.Active != 1 || !state.ActivatedAt.Valid ||
+			state.ActivatedAt.String != "2026-12-03T17:00:00Z" {
+			t.Fatalf("%s active=%d activatedAt=%v, want active at 2026-12-03T17:00:00Z",
 				want.id, state.Active, state.ActivatedAt)
 		}
 		if state.CatalogID != "bank_jago" || state.MethodCode != want.method ||
@@ -235,6 +238,12 @@ func TestUpgradeFrom033ActivatesAuditedJagoSources(t *testing.T) {
 			t.Fatalf("before upgrade, source %s must be held", id)
 		}
 	}
+	otherIDs := []string{"src_mandiri_qris", "src_mandiri_bifast", "src_bri_qris",
+		"src_bri_transfer", "src_bri_bifast"}
+	before := map[string]importSourceState{}
+	for _, id := range otherIDs {
+		before[id] = readImportSource(t, raw, id)
+	}
 	if err := raw.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -244,5 +253,10 @@ func TestUpgradeFrom033ActivatesAuditedJagoSources(t *testing.T) {
 	}
 	defer db.Close()
 	assertJagoSourcesActive(t, db)
+	for _, id := range otherIDs {
+		if after := readImportSource(t, db, id); after != before[id] {
+			t.Fatalf("migration 034 changed %s: before=%#v after=%#v", id, before[id], after)
+		}
+	}
 	assertNoForeignKeyViolations(t, db)
 }

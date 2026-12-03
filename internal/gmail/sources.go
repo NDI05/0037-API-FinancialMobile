@@ -91,6 +91,33 @@ func (g *sourceGate) bankIDs() []string {
 	return ids
 }
 
+// onlyBank narrows the gate to one selected owner bank. A bank-scoped rescan must not query or
+// attribute another bank's sender even though the full gate contains it: the same snapshot drives
+// both the Gmail search domains and the post-fetch source check.
+func (g *sourceGate) onlyBank(bankID string) *sourceGate {
+	scoped := &sourceGate{byDomain: map[string][]store.OwnerImportSource{}}
+	if g == nil || bankID == "" {
+		return scoped
+	}
+	activeDomains := map[string]bool{}
+	for domain, sources := range g.byDomain {
+		for _, source := range sources {
+			if source.BankID != bankID {
+				continue
+			}
+			scoped.byDomain[domain] = append(scoped.byDomain[domain], source)
+			if source.Active {
+				activeDomains[domain] = true
+			}
+		}
+	}
+	for domain := range activeDomains {
+		scoped.queryDomains = append(scoped.queryDomains, domain)
+	}
+	sort.Strings(scoped.queryDomains)
+	return scoped
+}
+
 // queryFilter is the verified-sender half of every Gmail search. It contains only domains that are
 // active and linked to a selected bank, so a Jago sender or an unselected bank never enters the
 // query at all.

@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/pam/recap/backend-go/internal/crypto"
@@ -625,18 +626,20 @@ func (s *Store) FinishGmailPushEvent(ctx context.Context, eventID, state, errorC
 	return err
 }
 
-// gmailSyncJobColumns keeps the job readers aligned with migration 020's pages_done counter.
+// gmailSyncJobColumns keeps the job readers aligned with migration 020's pages_done counter and
+// migration 035's optional bank scope. An empty BankID is the legacy all-bank month scan.
 const gmailSyncJobColumns = `id, owner_id, kind, COALESCE(month_id, ''), state,
 	period_start, period_end, page_token_ciphertext, page_token_iv, page_token_tag,
 	page_token_key_version, seen_count, imported_count, duplicate_count, skipped_count,
-	attempts, last_error_code, pages_done`
+	attempts, last_error_code, pages_done, COALESCE(bank_id, '')`
 
-// GmailSyncJob is one checkpointed backfill month or delta batch.
+// GmailSyncJob is one checkpointed backfill month, bank-scoped backfill month, or delta batch.
 type GmailSyncJob struct {
 	ID            string
 	OwnerID       string
 	Kind          string
 	MonthID       string
+	BankID        string
 	State         string
 	PeriodStart   time.Time
 	PeriodEnd     time.Time
@@ -650,19 +653,49 @@ type GmailSyncJob struct {
 	LastErrorCode string
 }
 
-// EnsureGmailBackfillJob returns the existing job for the month or creates one.
+// EnsureGmailBackfillJob returns the existing all-bank job for the month or creates one.
 func (s *Store) EnsureGmailBackfillJob(ctx context.Context, ownerID, monthID string,
 	start, end, now time.Time) (GmailSyncJob, error) {
-	job, err := s.gmailSyncJob(ctx, ownerID, gmailJobKindBackfill, monthID)
+	return s.ensureGmailBackfillJob(ctx, ownerID, monthID, "", start, end, now)
+}
+
+// EnsureGmailBankBackfillJob returns the one job for an owner/bank/month or creates it. A terminal
+// bank job is reused only when the scheduler proved the bank still has no terminal coverage for
+// that month; restarting it keeps the scheduler idempotent instead of creating a second row.
+func (s *Store) EnsureGmailBankBackfillJob(ctx context.Context, ownerID, monthID, bankID string,
+	start, end, now time.Time) (GmailSyncJob, error) {
+	if strings.TrimSpace(bankID) == "" {
+		return GmailSyncJob{}, ErrInvalidBankSelection
+	}
+	return s.ensureGmailBackfillJob(ctx, ownerID, monthID, bankID, start, end, now)
+}
+
+func (s *Store) ensureGmailBackfillJob(ctx context.Context, ownerID, monthID, bankID string,
+	start, end, now time.Time) (GmailSyncJob, error) {
+	job, err := s.gmailSyncJob(ctx, ownerID, gmailJobKindBackfill, monthID, bankID)
 	if err == nil {
-		// A failed or reauth-blocked month is retried with the same job row, keeping attempt counts.
+		// A failed or reauth-blocked month is retried with the same job row, keeping attempt counts
+		// (and the last acknowledged page token for a bounded scan that ran out of pages).
 		if job.State == "FAILED" || job.State == "NEEDS_REAUTH" {
 			if _, resetErr := s.DB.ExecContext(ctx, `UPDATE gmail_sync_jobs
 				SET state = 'CREATED', last_error_code = NULL, updated_at = ?
 				WHERE owner_id = ? AND id = ?`, nowString(now), ownerID, job.ID); resetErr != nil {
 				return GmailSyncJob{}, resetErr
 			}
-			return s.gmailSyncJob(ctx, ownerID, gmailJobKindBackfill, monthID)
+			return s.gmailSyncJob(ctx, ownerID, gmailJobKindBackfill, monthID, bankID)
+		}
+		// A completed bank job with no terminal coverage means its coverage finalize was lost or
+		// the row was repaired. Reset only the bank-scoped row; legacy month semantics stay as-is.
+		if bankID != "" && job.State == "COMPLETE" {
+			if _, resetErr := s.DB.ExecContext(ctx, `UPDATE gmail_sync_jobs SET
+				state = 'CREATED', page_token_ciphertext = NULL, page_token_iv = NULL,
+				page_token_tag = NULL, page_token_key_version = NULL,
+				seen_count = 0, imported_count = 0, duplicate_count = 0, skipped_count = 0,
+				pages_done = 0, last_error_code = NULL, finished_at = NULL, updated_at = ?
+				WHERE owner_id = ? AND id = ?`, nowString(now), ownerID, job.ID); resetErr != nil {
+				return GmailSyncJob{}, resetErr
+			}
+			return s.gmailSyncJob(ctx, ownerID, gmailJobKindBackfill, monthID, bankID)
 		}
 		return job, nil
 	}
@@ -670,17 +703,92 @@ func (s *Store) EnsureGmailBackfillJob(ctx context.Context, ownerID, monthID str
 		return GmailSyncJob{}, err
 	}
 	_, err = s.DB.ExecContext(ctx, `INSERT INTO gmail_sync_jobs
-		(id, owner_id, kind, month_id, state, period_start, period_end, created_at, updated_at)
-		VALUES (?, ?, 'BACKFILL', ?, 'CREATED', ?, ?, ?, ?)`,
-		NewID("gsj"), ownerID, monthID, nowString(start), nowString(end), nowString(now),
-		nowString(now))
+		(id, owner_id, kind, month_id, bank_id, state, period_start, period_end, created_at, updated_at)
+		VALUES (?, ?, 'BACKFILL', ?, ?, 'CREATED', ?, ?, ?, ?)`,
+		NewID("gsj"), ownerID, monthID, nullableString(bankID), nowString(start), nowString(end),
+		nowString(now), nowString(now))
 	if err != nil {
 		if isUnique(err.Error()) {
-			return s.gmailSyncJob(ctx, ownerID, gmailJobKindBackfill, monthID)
+			return s.gmailSyncJob(ctx, ownerID, gmailJobKindBackfill, monthID, bankID)
 		}
 		return GmailSyncJob{}, err
 	}
-	return s.gmailSyncJob(ctx, ownerID, gmailJobKindBackfill, monthID)
+	return s.gmailSyncJob(ctx, ownerID, gmailJobKindBackfill, monthID, bankID)
+}
+
+// BankBackfillTarget is one selected bank that still needs its own retained-month scan.
+type BankBackfillTarget struct {
+	MonthID string
+	BankID  string
+}
+
+// MissingBankBackfillMonths finds selected banks with an active import source but no terminal
+// non-incremental import_job_banks row for one of the supplied months. PARTIAL/FAILED rows do not
+// count as coverage, so a bounded or interrupted scan stays scheduled. Months are returned in the
+// caller's order (the rolling window is newest first) and banks are sorted inside each month.
+func (s *Store) MissingBankBackfillMonths(ctx context.Context, ownerID string,
+	months []string) ([]BankBackfillTarget, error) {
+	if len(months) == 0 {
+		return nil, nil
+	}
+	bankRows, err := s.DB.QueryContext(ctx, `SELECT DISTINCT ub.bank_id
+		FROM user_banks ub
+		JOIN bank_import_sources bis ON bis.catalog_id = ub.catalog_id AND bis.active = 1
+		WHERE ub.owner_id = ? AND ub.archived_at IS NULL
+		ORDER BY ub.bank_id`, ownerID)
+	if err != nil {
+		return nil, err
+	}
+	defer bankRows.Close()
+	bankIDs := []string{}
+	for bankRows.Next() {
+		var bankID string
+		if err := bankRows.Scan(&bankID); err != nil {
+			return nil, err
+		}
+		bankIDs = append(bankIDs, bankID)
+	}
+	if err := bankRows.Err(); err != nil {
+		return nil, err
+	}
+	if len(bankIDs) == 0 {
+		return nil, nil
+	}
+	covered := map[string]map[string]bool{}
+	for _, bankID := range bankIDs {
+		covered[bankID] = map[string]bool{}
+		rows, err := s.DB.QueryContext(ctx, `SELECT DISTINCT j.month_id
+			FROM import_job_banks jb
+			JOIN import_jobs j ON j.owner_id = jb.owner_id AND j.id = jb.job_id
+			WHERE jb.owner_id = ? AND jb.bank_id = ? AND jb.state IN ('COMPLETE', 'EMPTY')
+			  AND j.template_version <> ?`,
+			ownerID, bankID, GmailIncrementalImportTemplateVersion)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var monthID string
+			if err := rows.Scan(&monthID); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			covered[bankID][monthID] = true
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		rows.Close()
+	}
+	targets := []BankBackfillTarget{}
+	for _, monthID := range months {
+		for _, bankID := range bankIDs {
+			if !covered[bankID][monthID] {
+				targets = append(targets, BankBackfillTarget{MonthID: monthID, BankID: bankID})
+			}
+		}
+	}
+	return targets, nil
 }
 
 // OpenGmailDeltaJob returns the in-flight delta job, if any.
@@ -741,10 +849,11 @@ func (s *Store) EnsureGmailDeltaJob(ctx context.Context, ownerID string, start, 
 	return s.scanGmailSyncJob(row)
 }
 
-func (s *Store) gmailSyncJob(ctx context.Context, ownerID, kind, monthID string) (GmailSyncJob, error) {
+func (s *Store) gmailSyncJob(ctx context.Context, ownerID, kind, monthID, bankID string) (GmailSyncJob, error) {
 	row := s.DB.QueryRowContext(ctx, `SELECT `+gmailSyncJobColumns+` FROM gmail_sync_jobs
-		WHERE owner_id = ? AND kind = ? AND COALESCE(month_id, '') = ?`,
-		ownerID, kind, monthID)
+		WHERE owner_id = ? AND kind = ? AND COALESCE(month_id, '') = ?
+		  AND COALESCE(bank_id, '') = ?`,
+		ownerID, kind, monthID, bankID)
 	return s.scanGmailSyncJob(row)
 }
 
@@ -756,7 +865,7 @@ func (s *Store) scanGmailSyncJob(row *sql.Row) (GmailSyncJob, error) {
 	var lastError sql.NullString
 	err := row.Scan(&job.ID, &job.OwnerID, &job.Kind, &job.MonthID, &job.State, &periodStart,
 		&periodEnd, &pageCipher, &pageIV, &pageTag, &pageVersion, &job.Seen, &job.Imported,
-		&job.Duplicates, &job.Skipped, &job.Attempts, &lastError, &job.PagesDone)
+		&job.Duplicates, &job.Skipped, &job.Attempts, &lastError, &job.PagesDone, &job.BankID)
 	if err != nil {
 		return GmailSyncJob{}, err
 	}
@@ -872,7 +981,8 @@ func (s *Store) FinishGmailSyncJob(ctx context.Context, ownerID, jobID, state, e
 func (s *Store) CompletedGmailBackfillMonths(ctx context.Context, ownerID string,
 	since time.Time) (map[string]bool, error) {
 	rows, err := s.DB.QueryContext(ctx, `SELECT month_id FROM gmail_sync_jobs
-		WHERE owner_id = ? AND kind = 'BACKFILL' AND state = 'COMPLETE' AND month_id >= ?`,
+		WHERE owner_id = ? AND kind = 'BACKFILL' AND bank_id IS NULL
+		  AND state = 'COMPLETE' AND month_id >= ?`,
 		ownerID, monthIDFor(since))
 	if err != nil {
 		return nil, err
