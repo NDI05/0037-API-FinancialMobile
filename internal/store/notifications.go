@@ -211,14 +211,15 @@ const notificationDeliveryLease = 5 * time.Minute
 
 // NotifyImported is the Gmail delta seam. Backfill and recovery never call it, so an event can only
 // describe transactions that became new during a committed delta batch. The event key is derived
-// from the sorted transaction ids, making a retried notification idempotent. Preferences are read
-// in the same transaction: a disabled owner receives no event at all.
+// from the sorted transaction ids and already linked ids are skipped, so a retried or overlapping
+// notification is idempotent. Preferences are read in the same transaction: a disabled owner
+// receives no event at all.
 func (s *Store) NotifyImported(ctx context.Context, ownerID string, transactionIDs []string) error {
-	ids := uniqueSortedIDs(transactionIDs)
-	if len(ids) == 0 {
+	allIDs := uniqueSortedIDs(transactionIDs)
+	if len(allIDs) == 0 {
 		return nil
 	}
-	if len(ids) > notificationEventBatchLimit {
+	if len(allIDs) > notificationEventBatchLimit {
 		return fmt.Errorf("too many transactions in one notification")
 	}
 	tx, err := s.DB.BeginTx(ctx, nil)
@@ -226,13 +227,27 @@ func (s *Store) NotifyImported(ctx context.Context, ownerID string, transactionI
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
+	// A transaction already linked to an event has been notified. Dropping it here makes the
+	// operation idempotent for overlapping batches too: reconciliation can race a delta notify and
+	// read a superset, and a retried caller may pass a batch that grew after the first attempt.
+	ids, err := unlinkedTransactionIDsTx(ctx, tx, ownerID, allIDs)
+	if err != nil {
+		return err
+	}
+	if len(ids) == 0 {
+		// Consume any marker left by an unusual partial write; a linked row must never be retried.
+		if err := clearNotificationEligibilityTx(ctx, tx, ownerID, allIDs); err != nil {
+			return err
+		}
+		return tx.Commit()
+	}
 	var enabled int
 	if err := tx.QueryRowContext(ctx, `SELECT enabled FROM notification_preferences
 		WHERE owner_id = ?`, ownerID).Scan(&enabled); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			// Default off. Consume the eligibility markers in the same transaction so the backlog
 			// reconciler does not retry a row the owner never consented to notify about.
-			if err := clearNotificationEligibilityTx(ctx, tx, ownerID, ids); err != nil {
+			if err := clearNotificationEligibilityTx(ctx, tx, ownerID, allIDs); err != nil {
 				return err
 			}
 			return tx.Commit()
@@ -240,7 +255,7 @@ func (s *Store) NotifyImported(ctx context.Context, ownerID string, transactionI
 		return err
 	}
 	if enabled != 1 {
-		if err := clearNotificationEligibilityTx(ctx, tx, ownerID, ids); err != nil {
+		if err := clearNotificationEligibilityTx(ctx, tx, ownerID, allIDs); err != nil {
 			return err
 		}
 		return tx.Commit()
@@ -277,7 +292,7 @@ func (s *Store) NotifyImported(ctx context.Context, ownerID string, transactionI
 	if affected != 1 {
 		// An earlier committed attempt already built this event. Consume the markers so a crash
 		// between the event insert and the flag clear cannot resurrect the same batch forever.
-		if err := clearNotificationEligibilityTx(ctx, tx, ownerID, ids); err != nil {
+		if err := clearNotificationEligibilityTx(ctx, tx, ownerID, allIDs); err != nil {
 			return err
 		}
 		return tx.Commit() // an earlier committed attempt already built this event
@@ -295,15 +310,56 @@ func (s *Store) NotifyImported(ctx context.Context, ownerID string, transactionI
 		eventID, ownerID); err != nil {
 		return err
 	}
-	if err := clearNotificationEligibilityTx(ctx, tx, ownerID, ids); err != nil {
+	if err := clearNotificationEligibilityTx(ctx, tx, ownerID, allIDs); err != nil {
 		return err
 	}
 	return tx.Commit()
 }
 
-// clearNotificationEligibilityTx consumes the durable delta markers for the ids that this event
-// now covers. It runs in the same transaction as the event write, so a committed event always
-// clears its markers and a rolled-back write leaves them for the reconciler.
+// unlinkedTransactionIDsTx returns only ids that do not already belong to a notification event.
+// The link table is owner-scoped, so a foreign or unknown id stays in the result and is rejected
+// by the ownership check instead of silently disappearing. Callers pass sorted unique ids.
+func unlinkedTransactionIDsTx(ctx context.Context, tx *sql.Tx, ownerID string,
+	ids []string) ([]string, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",")
+	args := make([]any, 0, len(ids)+1)
+	args = append(args, ownerID)
+	for _, id := range ids {
+		args = append(args, id)
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT tx_id FROM notification_event_transactions
+		WHERE owner_id = ? AND tx_id IN (`+placeholders+`)`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	linked := make(map[string]bool, len(ids))
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		linked[id] = true
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	unlinked := make([]string, 0, len(ids))
+	for _, id := range ids {
+		if !linked[id] {
+			unlinked = append(unlinked, id)
+		}
+	}
+	return unlinked, nil
+}
+
+// clearNotificationEligibilityTx consumes the durable delta markers for the ids this call handled,
+// including ids that were already linked and skipped. It runs in the same transaction as the event
+// write, so a committed event always clears its markers and a rolled-back write leaves them for the
+// reconciler.
 func clearNotificationEligibilityTx(ctx context.Context, tx *sql.Tx, ownerID string,
 	ids []string) error {
 	if len(ids) == 0 {

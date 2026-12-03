@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"sync"
 	"testing"
 	"time"
 )
@@ -242,5 +243,197 @@ func TestNotificationDeliveryClaimIsExclusiveAndLeased(t *testing.T) {
 	}
 	if claimedUntil != "" {
 		t.Fatalf("claim not cleared after send: %q", claimedUntil)
+	}
+}
+
+// A delta notify may race reconciliation and read a superset of ids that another call already
+// linked. Only unlinked ids may form the new event; otherwise one transaction is counted and
+// pushed twice.
+func TestNotifyImportedDoesNotRelinkOverlappingBatch(t *testing.T) {
+	s, ctx := newSSOStore(t)
+	now := time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC)
+	account, err := s.CreateAccount(ctx, "overlap@example.test", "Overlap", testBankDigest(), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.UpsertNotificationPreferences(ctx, account.OwnerID, true, "notice-v1", now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.RegisterDevice(ctx, account.OwnerID, "install-1", "ANDROID", "push-token-1", now); err != nil {
+		t.Fatal(err)
+	}
+	eventAt := time.Date(2026, 12, 2, 8, 0, 0, 0, time.UTC)
+	job, err := s.CreateImportJob(ctx, account.OwnerID, "2026-12", GmailIncrementalImportTemplateVersion, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	candidates := []ImportCandidate{
+		recoveryCandidate(t, s, "DEBIT", eventAt),
+		recoveryCandidate(t, s, "DEBIT", eventAt.Add(time.Hour)),
+	}
+	_, ids, _, err := s.ImportBatch(ctx, account.OwnerID, job.ID, "overlap-page", "overlap-hash",
+		0, candidates, true, now)
+	if err != nil || len(ids) != 2 {
+		t.Fatalf("import ids=%v err=%v", ids, err)
+	}
+
+	if err := s.NotifyImported(ctx, account.OwnerID, ids[:1]); err != nil {
+		t.Fatal(err)
+	}
+	// The retried/reconciled call sees both ids even though one is already linked.
+	if err := s.NotifyImported(ctx, account.OwnerID, ids); err != nil {
+		t.Fatal(err)
+	}
+	events, deliveries, eligible := notificationRowCounts(t, s, ctx, account.OwnerID)
+	if events != 2 || deliveries != 2 || eligible != 0 {
+		t.Fatalf("events=%d deliveries=%d eligible=%d, want 2/2/0", events, deliveries, eligible)
+	}
+	var totalLinks int
+	if err := s.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM notification_event_transactions
+		WHERE owner_id = ?`, account.OwnerID).Scan(&totalLinks); err != nil {
+		t.Fatal(err)
+	}
+	if totalLinks != 2 {
+		t.Fatalf("links = %d, want one per transaction", totalLinks)
+	}
+	for _, id := range ids {
+		var links int
+		if err := s.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM notification_event_transactions
+			WHERE owner_id = ? AND tx_id = ?`, account.OwnerID, id).Scan(&links); err != nil {
+			t.Fatal(err)
+		}
+		if links != 1 {
+			t.Fatalf("transaction %s links = %d, want 1", id, links)
+		}
+	}
+	var multi int
+	if err := s.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM notification_events
+		WHERE owner_id = ? AND tx_count <> 1`, account.OwnerID).Scan(&multi); err != nil {
+		t.Fatal(err)
+	}
+	if multi != 0 {
+		t.Fatalf("overlapping batch counted a transaction twice: %d events with tx_count != 1", multi)
+	}
+}
+
+// A real write failure inside the event transaction must leave the durable marker behind; the
+// reconciler is the only recovery path once the batch replay reports duplicates. A trigger makes
+// the failure happen after ImportBatch has committed, not in a fake notifier.
+func TestNotifyImportedFailureLeavesMarkerForReconcile(t *testing.T) {
+	s, ctx := newSSOStore(t)
+	now := time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC)
+	account, err := s.CreateAccount(ctx, "inject@example.test", "Inject", testBankDigest(), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.UpsertNotificationPreferences(ctx, account.OwnerID, true, "notice-v1", now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.RegisterDevice(ctx, account.OwnerID, "install-1", "ANDROID", "push-token-1", now); err != nil {
+		t.Fatal(err)
+	}
+	txID := importRecoveryPage(t, s, ctx, account.OwnerID, now,
+		recoveryCandidate(t, s, "DEBIT", time.Date(2026, 12, 3, 8, 0, 0, 0, time.UTC)), true)
+	if _, err := s.DB.ExecContext(ctx, `CREATE TRIGGER inject_notification_event_failure
+		BEFORE INSERT ON notification_events
+		BEGIN
+			SELECT RAISE(ABORT, 'injected notification write failure');
+		END`); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.NotifyImported(ctx, account.OwnerID, []string{txID}); err == nil {
+		t.Fatal("expected the injected event write to fail")
+	}
+	if events, deliveries, eligible := notificationRowCounts(t, s, ctx, account.OwnerID); events != 0 ||
+		deliveries != 0 || eligible != 1 {
+		t.Fatalf("after failed write events=%d deliveries=%d eligible=%d", events, deliveries, eligible)
+	}
+	if _, err := s.DB.ExecContext(ctx, `DROP TRIGGER inject_notification_event_failure`); err != nil {
+		t.Fatal(err)
+	}
+	if reconciled, err := s.ReconcileNotificationBacklog(ctx, 0); err != nil || reconciled != 1 {
+		t.Fatalf("reconcile after injected failure = %d err=%v", reconciled, err)
+	}
+	events, deliveries, eligible := notificationRowCounts(t, s, ctx, account.OwnerID)
+	if events != 1 || deliveries != 1 || eligible != 0 {
+		t.Fatalf("recovered events=%d deliveries=%d eligible=%d", events, deliveries, eligible)
+	}
+	if reconciled, err := s.ReconcileNotificationBacklog(ctx, 0); err != nil || reconciled != 0 {
+		t.Fatalf("second reconcile = %d err=%v", reconciled, err)
+	}
+}
+
+// Parallel workers list the same due row before either claims it. The conditional UPDATE must let
+// exactly one win; an expired lease must become claimable again.
+func TestNotificationDeliveryClaimIsAtomicUnderParallelWorkers(t *testing.T) {
+	s, ctx := newSSOStore(t)
+	now := time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC)
+	account, err := s.CreateAccount(ctx, "parallel@example.test", "Parallel", testBankDigest(), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.UpsertNotificationPreferences(ctx, account.OwnerID, true, "notice-v1", now); err != nil {
+		t.Fatal(err)
+	}
+	device, err := s.RegisterDevice(ctx, account.OwnerID, "install-1", "ANDROID", "push-token-1", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	txID := importRecoveryPage(t, s, ctx, account.OwnerID, now,
+		recoveryCandidate(t, s, "DEBIT", time.Date(2026, 12, 3, 9, 0, 0, 0, time.UTC)), true)
+	if err := s.NotifyImported(ctx, account.OwnerID, []string{txID}); err != nil {
+		t.Fatal(err)
+	}
+	due, err := s.DueNotificationDeliveries(ctx, now, 10)
+	if err != nil || len(due) != 1 {
+		t.Fatalf("due = %+v err=%v", due, err)
+	}
+	eventID := due[0].EventID
+
+	claimRound := func(at time.Time) (wins int, errs int) {
+		const workers = 8
+		var wg sync.WaitGroup
+		start := make(chan struct{})
+		results := make(chan bool, workers)
+		errsCh := make(chan error, workers)
+		for i := 0; i < workers; i++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				<-start
+				claimed, err := s.ClaimNotificationDelivery(ctx, account.OwnerID, eventID,
+					device.ID, at)
+				if err != nil {
+					errsCh <- err
+					return
+				}
+				results <- claimed
+			}()
+		}
+		close(start)
+		wg.Wait()
+		close(results)
+		close(errsCh)
+		for err := range errsCh {
+			t.Errorf("parallel claim: %v", err)
+			errs++
+		}
+		for claimed := range results {
+			if claimed {
+				wins++
+			}
+		}
+		return wins, errs
+	}
+
+	if wins, errs := claimRound(now); wins != 1 || errs != 0 {
+		t.Fatalf("first parallel claim wins=%d errs=%d, want 1/0", wins, errs)
+	}
+	if wins, errs := claimRound(now.Add(time.Minute)); wins != 0 || errs != 0 {
+		t.Fatalf("live lease allowed wins=%d errs=%d, want 0/0", wins, errs)
+	}
+	if wins, errs := claimRound(now.Add(notificationDeliveryLease + time.Minute)); wins != 1 ||
+		errs != 0 {
+		t.Fatalf("expired lease wins=%d errs=%d, want 1/0", wins, errs)
 	}
 }
