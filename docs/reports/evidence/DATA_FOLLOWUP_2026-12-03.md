@@ -173,6 +173,8 @@ Untuk `GMAIL_MODE=push` tambahkan `GMAIL_PUBSUB_TOPIC`, `GMAIL_PUSH_AUDIENCE`, d
 
 Status live: **NOT RUN**. Tidak ada OAuth client, mailbox uji berotorisasi, atau kredensial Google pada sesi ini. Karena itu Mandiri/BRI live dan Jago live belum diklaim; Jago tetap ditahan oleh migrasi 032. MCP OpenCode tidak dipakai untuk membaca isi email; hanya kelayakan kandidat yang boleh dihitung pada lingkungan yang diotorisasi.
 
+Penghitung kandidat read-only MCP pada 3 Desember 2026 (jendela 1 November–4 Desember 2026, bukan OAuth Finance Mobile) melaporkan: Mandiri 10 pada halaman pertama dengan `has_more=true`, BRI 5 dengan `has_more=false`, dan Jago 10 dengan `has_more=true`. Isi, ID pesan, pengirim, dan nominal tidak dibaca atau dicatat. Angka ini hanya menunjukkan kandidat tersedia; bukan bukti callback, backfill, delta, parsing, penyimpanan, atau deduplikasi live.
+
 ## 7. Kesiapan Turso dan Azure
 
 Tidak ada deploy, migrasi staging, atau panggilan live pada sesi ini.
