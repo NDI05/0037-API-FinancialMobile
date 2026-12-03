@@ -203,6 +203,7 @@ Bukti: [`FINAL_VALIDATION_4c776dc_2026-12-03.md`](../evidence/FINAL_VALIDATION_4
 | Area | Hasil | Status |
 | --- | --- | --- |
 | Kode terverifikasi | `4a2f871` (`feat/finance-mobile-live-closure`) menggabungkan lane Jago `13f1776`, FCM `ad54630`/`2222aea`, dan QA `80efdd0`. | PASS |
+| QA final independen | `a76aca1` pada `feat/fm-live-qa`; seluruh gate build/vet/test/migrasi/OpenAPI/smoke dan verifikasi bukti Jago/FCM PASS; tanpa gate FAIL. | PASS |
 | Jago QRIS | 8 baris Desember 2026, total 129.550.000 minor; replay 18/0/8/10; private matching 8/8; 148 baris tip tanpa tip > 0. | PASS teknis / BLOCKED tip |
 | Jago TRANSFER | 16 baris November 2026, total 930.511.900 minor; replay 87/0/16/71; private matching 16/16; OI-25 dan pengecualian PASS. | PASS teknis / menunggu persetujuan |
 | DELTA | 3 job baru `0/0/0/0` `COMPLETE` dalam 31 menit; 971 transaksi tetap; tidak ada email bank baru. | PASS siklus kosong / BLOCKED live |

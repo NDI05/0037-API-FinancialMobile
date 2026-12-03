@@ -43,7 +43,7 @@ di penyimpanan privat di luar Git.
 | --- | --- | --- | --- |
 | Jago/DELTA | `feat/fm-live-jago` | `13f1776` | Dokumen bukti Jago dan DELTA |
 | FCM/Android | `feat/fm-live-fcm` | `ad54630`, `2222aea` | Kode FCM/token UAT, channel Android, dokumen bukti |
-| QA baseline | `feat/fm-live-qa` | `80efdd0` | Dokumen QA baseline independen |
+| QA baseline + final | `feat/fm-live-qa` | `80efdd0`, `a76aca1` | Dokumen QA baseline dan verifikasi QA final independen |
 | Integrasi | `feat/finance-mobile-live-closure` | `4a2f871` | Merge ketiga lane; SHA kode terverifikasi |
 
 ## 3. Jago per metode
@@ -150,6 +150,11 @@ Verifikasi ulang pada tip `a21d63d` (commit dokumen di atas `4a2f871`) juga PASS
 yang sama: `gofmt` bersih, `git diff --check`, `build`, `vet`, `test ./... -count=1`, tes migrasi
 fresh/upgrade, 3 tes OpenAPI, smoke `18099` empat endpoint 200, schema 33, 34 katalog, 5 source
 aktif, Jago `active=0`, dan hash OpenAPI identik. CI `backend` untuk push `a21d63d` juga PASS.
+
+Verifikasi independen QA final pada `4a2f871` juga PASS untuk seluruh gate teknis; dokumennya ada
+di [`LIVE_QA_FINAL_4a2f871.md`](LIVE_QA_FINAL_4a2f871.md). Tidak ada gate FAIL. Temuan yang tersisa
+adalah blocker keputusan/aktivasi, host yang belum dideploy ke SHA closure, dan inkonsistensi
+dokumentasi kecil pada hitungan kandidat tip (0/100 vs 150/148; keduanya menyimpulkan 0 tip positif).
 
 ## 7. Dampak deploy otomatis
 
