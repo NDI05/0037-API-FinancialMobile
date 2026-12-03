@@ -237,5 +237,23 @@ Bukti: [`LIVE_JAGO_ACTIVATION_2026-12-04.md`](../evidence/LIVE_JAGO_ACTIVATION_2
 [`LIVE_FCM_AC11_2026-12-04.md`](../evidence/LIVE_FCM_AC11_2026-12-04.md), dan
 [`QA_RELEASE_READINESS_2026-12-04.md`](../evidence/QA_RELEASE_READINESS_2026-12-04.md).
 
-Sisa gate rilis: satu email bank asli untuk membuktikan DELTA live, bukti total debit QRIS
-bertip, dan otorisasi merge/deploy ke `main`/`deploy-host`.
+## Penutupan kandidat rilis — 4 Desember 2026 WIB
+
+| Area | Hasil | Status |
+| --- | --- | --- |
+| Kandidat dan CI | Runtime `003b924` + tes rescan Agustus `9ee246a`; Android `1154741`; CI run `47193966397` PASS (`go vet`, `go test`, `go build`). | PASS |
+| HP fisik Xiaomi | `21061119AG` Android 13: daftar/login/consent/bank, dua transaksi manual, edit/hapus, cari/filter, pergantian akun, sesi berakhir kembali ke SignIn. | PASS |
+| FR-106 | Action `OPEN_TRANSACTIONS` membuka layar Transaksi saat background dan cold start. | PASS |
+| Defect | Edit transaksi manual `500` diperbaiki (merchant manual = metadata); sesi backend berakhir kini mengakhiri sesi lokal; copy empty-state diperbaiki. | PASS setelah fix |
+| Migrasi dan retensi | Fresh 35; upgrade `033`→`035` dan `034`→`035`; boot kedua no-op; data UAT, cursor DELTA, dan 827 job DELTA tetap; 2 job Agustus `COMPLETE`; tes rescan Agustus PASS. | PASS |
+| QRIS bertip | Parser menahan tip positif (`UNRESOLVED`/`FeeTotalMismatch`, nominal 0, tanpa baris). | PASS penolakan |
+| DELTA | Siklus kosong `0/0/0/0` `COMPLETE`; tidak ada email bank baru. | PASS siklus kosong / BLOCKED live |
+| FCM host | Host belum memiliki `FCM_ENABLED=true`, kredensial pengirim, dan registrasi perangkat; dua koneksi Gmail `needs_reauth`. | BLOCKED |
+| Merge/deploy | `main`/host UAT masih `24d22ec`; migrasi `034`/`035` belum diterapkan di host. | Menunggu otorisasi |
+
+Bukti: [`QA_RELEASE_READINESS_2026-12-04.md`](../evidence/QA_RELEASE_READINESS_2026-12-04.md),
+[`LIVE_JAGO_ACTIVATION_2026-12-04.md`](../evidence/LIVE_JAGO_ACTIVATION_2026-12-04.md), dan
+[`LIVE_FCM_AC11_2026-12-04.md`](../evidence/LIVE_FCM_AC11_2026-12-04.md).
+
+Sisa gate rilis: satu email bank asli untuk membuktikan DELTA live, konfigurasi FCM host dan
+reautentikasi Gmail host, serta otorisasi merge/deploy ke `main`/`deploy-host`.

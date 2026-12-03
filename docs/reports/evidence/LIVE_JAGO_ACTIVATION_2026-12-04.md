@@ -6,9 +6,11 @@
 **Kode lane:** `0f59a33` (`feat(gmail): rescan late-activated bank sources`)
 **SHA integrasi yang diuji:** `73fcea3a7f886f8d1c487a411e57ba4a8b3f3b14`
 **Lingkungan:** macOS lokal, salinan SQLite konsisten dari listener UAT `18090`, worker kandidat pada port `18104`
-**Status:** PASS untuk migrasi `034`/`035`, rescan Jago bank-scoped, impor live 8 QRIS + 16
-TRANSFER, private matching, replay, dan restart. DELTA email bank asli tetap **BLOCKED** karena
-belum ada email baru; QRIS bertip tetap **BLOCKED** sampai total debit terbukti.
+**Status:** PASS untuk migrasi `034`/`035`, rescan Jago bank-scoped termasuk bulan retensi tertua
+(Agustus), impor live 8 QRIS + 16 TRANSFER, private matching, replay, dan restart. DELTA email
+bank asli tetap **BLOCKED** karena belum ada email baru; QRIS bertip positif **PASS penolakan**
+(parser menahan, nominal 0, tidak ada baris dibuat), sedangkan bukti total debit live tetap tidak
+tersedia.
 
 Dokumen ini hanya memuat agregat. Tidak ada email mentah, alamat email, message ID, nominal
 individu, nama merchant, nomor rekening, token, kredensial, atau PII. Salinan database dan
@@ -21,6 +23,7 @@ kredensial tetap di penyimpanan privat di luar Git.
 | Migrasi `034` aktivasi Jago | **PASS** | Pada salinan schema 33, kedua source Jago menjadi `active=1`; source lain tidak berubah. |
 | Migrasi `035` bank scope | **PASS** | Schema akhir 35; indeks unik `(owner, month, COALESCE(bank_id,''))`; upgrade `034`→`035` mempertahankan job lama dan menolak duplikat. |
 | Penjadwalan rescan akun lama | **PASS** | Setelah seluruh bulan legacy selesai, scheduler membuat job BACKFILL per bank untuk bulan yang belum punya coverage terminal bank tersebut. |
+| Rescan bulan retensi tertua | **PASS** | Tes bank-scoped mencapai `2026-08`; simulasi salinan UAT mengembalikan 13 bulan termasuk Agustus. |
 | Impor live QRIS Desember | **PASS teknis** | 8 baris, total 129.550.000 minor; job bank `COMPLETE` 18/8/0/10. |
 | Impor live TRANSFER November | **PASS teknis** | 16 baris, total 930.511.900 minor; job bank `COMPLETE` 87/16/0/71. |
 | Private matching email asli | **PASS** | 8/8 QRIS dan 16/16 TRANSFER cocok; 0 unmatched, 0 extra, 0 amount/meta error. |
@@ -28,7 +31,7 @@ kredensial tetap di penyimpanan privat di luar Git.
 | Cursor DELTA dan bank lain | **PASS** | Hash cursor identik dengan sumber; agregat Mandiri/BRI tidak berubah. |
 | Pengecualian Jago | **PASS** | 34 tes top-level, 93 PASS, 0 FAIL, 1 SKIP (sampel privat tidak diset). |
 | DELTA email bank asli | **BLOCKED** | Siklus kosong `0/0/0/0` `COMPLETE`; belum ada email bank baru yang memenuhi syarat. |
-| QRIS bertip positif | **BLOCKED** | Parser menahan tip nonnol; belum ada bukti struk/mutasi untuk rekonsiliasi total debit. |
+| QRIS bertip positif | **PASS penolakan** | Parser menahan tip nonnol sebagai `UNRESOLVED`/`FeeTotalMismatch`, nominal 0, tidak ada baris; bukti total debit live tetap tidak tersedia. |
 
 ## 2. Lingkungan dan integritas data
 
@@ -170,3 +173,20 @@ sqlite3 -readonly /tmp/fm-jago-rescan/isolated.db \
      AND deleted_at IS NULL AND month_id IN ('2026-12','2026-11')
    GROUP BY method_code, month_id;"
 ```
+
+## 11. Pembaruan penutupan — 4 Desember 2026
+
+Kandidat final `9ee246a` menambahkan `TestBankRescanReachesOldestRetainedMonth`; commit ini hanya
+menambah tes, sehingga runtime tetap `003b924`.
+
+- Salinan UAT schema 33 → 35 mempertahankan 2 job BACKFILL Agustus `COMPLETE`, 827 job DELTA,
+  `history_cursor`/`sync_state` kedua koneksi Gmail, jumlah transaksi, dan total nominal.
+- Simulasi `MissingBankBackfillMonths` pada salinan dengan satu bank Jago aktif mengembalikan 13
+  bulan, termasuk `2026-08`, dalam urutan terbaru lebih dulu.
+- Tes `TestBankRescanReachesOldestRetainedMonth` PASS: scan Agustus hanya memakai domain Jago,
+  mencatat satu job bank-scoped `COMPLETE`, mempertahankan state Mandiri, dan replay tidak
+  memindai ulang.
+- `TestJagoQRISNonZeroTipIsHeldNotGuessed` PASS: tip positif tetap `UNRESOLVED`, nominal 0, dan
+  tidak ada baris dibuat. Status perilaku menjadi **PASS penolakan**; bukti total debit live
+  tetap tidak tersedia.
+- CI run `47193966397` pada `9ee246a` PASS (`go vet`, `go test`, `go build`).
