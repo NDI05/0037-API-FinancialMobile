@@ -97,3 +97,16 @@ Gate runtime, UAT Google/Gmail/Azure, migrasi/deletion data, penerimaan fitur v0
 | Handoff | Traceability, ERD/data dictionary, OpenAPI, dan laporan integrasi tersedia; gate eksternal dinyatakan NOT RUN. | Selesai. |
 | Identitas | Inventaris label `PAM`, `com.pam.recap`, `pam://gmail`, modul/binary/JWT/deploy, dan dampak rename; tidak ada perubahan identitas. | Selesai; rename menunggu keputusan pemilik. |
 | Batas | Tidak ada merge ke `main`, deploy, atau perubahan database produksi. | Menunggu otorisasi pemilik. |
+
+## Sprint tindak lanjut v0.3 — 3 Desember 2026 WIB
+
+| Area | Hasil | Status |
+| --- | --- | --- |
+| OI-25 | Impor memakai total terdebit tervalidasi; fingerprint tetap pokok; audit principal/fee/total/`amountBasis`; fee tidak menjadi transaksi kedua. | PASS test fixture dan store/import. |
+| OI-33 | Bank terreferensi dapat diarsipkan dengan riwayat utuh; nama `Bank Lain` tetap dapat diubah; bank aktif terakhir diblokir. | PASS test store eksplisit. |
+| Cache dan coverage | Dependency hash menerima scope bank dan tidak lagi memuat budget; coverage bank manual-only `PARTIAL`/`EMPTY`; bank dengan source aktif memakai import-job bersama. | PASS test store. |
+| FCM dan issuer | Delivery durable, FCM HTTP v1, retry berbatas, pembatalan token permanen, teks hanya jumlah transaksi; `.env.example` `JWT_ISSUER=pam-api`. | PASS fake/`httptest`; live provider NOT RUN. |
+| Android | Daftar onboarding, gate `needsOnboarding`, token swap pada refresh family, `bankId`/`methodCode`, ringkasan/analisis per bank, entry manual wajib bank untuk sesi server. | PASS compile + 650/650 debug unit; device UAT NOT RUN. |
+| Batas | Backend `5c15b3f` di `feat/finance-mobile-v03`; Android `3a02e61` di `main`; remote ref diverifikasi. | Merge/deploy/migrasi produksi NOT RUN. |
+
+Bukti: [`FOLLOWUP_V03_2026-12-03.md`](../evidence/FOLLOWUP_V03_2026-12-03.md).
