@@ -532,3 +532,267 @@ func TestDeltaNotifierOnlyAfterCommittedDeltaImport(t *testing.T) {
 		t.Fatalf("recovery called the delta notifier: %v", notifier.calls)
 	}
 }
+
+// newActiveJagoFixture uses a read time after the audited transfer sample so the event falls inside
+// the one-year retention window. The synthetic sender domain is injected only in the test database.
+func newActiveJagoFixture(t *testing.T) (*syncFixture, store.GmailConnection) {
+	t.Helper()
+	f := newSyncFixture(t)
+	f.Now = time.Date(2026, 12, 3, 6, 0, 0, 0, time.UTC)
+	f.Service.Now = func() time.Time { return f.Now }
+	return f, f.connect(t, "100")
+}
+
+func selectJagoBank(t *testing.T, f *syncFixture) {
+	t.Helper()
+	if _, _, err := f.Store.AddUserBank(context.Background(), f.Owner,
+		store.BankSelection{CatalogID: "bank_jago"}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func setJagoSourceActive(t *testing.T, f *syncFixture, method string, active bool) {
+	t.Helper()
+	setFixtureDomains(t, f.Store, "bank_jago", "jago.com.example")
+	flag := 0
+	if active {
+		flag = 1
+	}
+	if _, err := f.Store.DB.Exec(`UPDATE bank_import_sources SET active = ?
+		WHERE catalog_id = 'bank_jago' AND method_code = ?`, flag, method); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSourceGateImportsJagoTransferWhenActiveSourceAndSenderMatch(t *testing.T) {
+	f, connection := newActiveJagoFixture(t)
+	selectJagoBank(t, f)
+	setJagoSourceActive(t, f, store.MethodTransfer, true)
+
+	candidate := candidateForRaw(t, f, loadV03FixtureRaw(t, "jago-transfer-outgoing-candidate.eml"),
+		"synthetic-jago-transfer-import")
+	if candidate.Status != "PARSED" {
+		t.Fatalf("candidate = %+v", candidate)
+	}
+	jago := userBankID(t, f.Store, f.Owner, "bank_jago")
+	if candidate.BankID != jago {
+		t.Fatalf("bank = %q, want Jago %q", candidate.BankID, jago)
+	}
+	if candidate.MethodCode != store.MethodTransfer || candidate.AmountMinor != 7_500_000 {
+		t.Fatalf("method/amount = %s/%d", candidate.MethodCode, candidate.AmountMinor)
+	}
+	if candidate.ParserVersion != TemplateJago {
+		t.Fatalf("parser version = %q, want %q", candidate.ParserVersion, TemplateJago)
+	}
+	if candidate.Direction != "DEBIT" || candidate.Attributes["sourceDomain"] != "jago.com.example" {
+		t.Fatalf("direction/attributes = %q/%#v", candidate.Direction, candidate.Attributes)
+	}
+
+	gate, err := f.Service.loadSourceGate(context.Background(), f.Owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Service.importHistoryMessages(context.Background(), connection, "access-1", gate,
+		[]string{"synthetic-jago-transfer-import"}, true); err != nil {
+		t.Fatal(err)
+	}
+	var bankID, methodCode string
+	var amount, eventAtMS int64
+	if err := f.Store.DB.QueryRow(`SELECT COALESCE(bank_id, ''), COALESCE(method_code, ''),
+		amount_minor, event_at_ms FROM transactions WHERE owner_id = ?`, f.Owner).
+		Scan(&bankID, &methodCode, &amount, &eventAtMS); err != nil {
+		t.Fatal(err)
+	}
+	if bankID != jago || methodCode != store.MethodTransfer || amount != 7_500_000 {
+		t.Fatalf("stored bank=%q method=%q amount=%d", bankID, methodCode, amount)
+	}
+	wantEventAt := time.Date(2026, 11, 30, 16, 47, 0, 0, jakarta).UnixMilli()
+	if eventAtMS != wantEventAt {
+		t.Fatalf("eventAt = %d, want WIB timestamp %d", eventAtMS, wantEventAt)
+	}
+}
+
+func TestSourceGateJagoTransferRequiresActiveMatchingSender(t *testing.T) {
+	t.Run("inactive source", func(t *testing.T) {
+		f, _ := newActiveJagoFixture(t)
+		selectJagoBank(t, f)
+		setJagoSourceActive(t, f, store.MethodTransfer, false)
+		candidate := candidateForRaw(t, f,
+			loadV03FixtureRaw(t, "jago-transfer-outgoing-candidate.eml"), "jago-inactive")
+		if candidate.Status != "UNRESOLVED" || candidate.Reason != ReasonInactiveSource {
+			t.Fatalf("inactive Jago transfer = %+v", candidate)
+		}
+	})
+	t.Run("active source but bank not selected", func(t *testing.T) {
+		f, _ := newActiveJagoFixture(t)
+		setJagoSourceActive(t, f, store.MethodTransfer, true)
+		candidate := candidateForRaw(t, f,
+			loadV03FixtureRaw(t, "jago-transfer-outgoing-candidate.eml"), "jago-unselected")
+		if candidate.Status != "UNRESOLVED" || candidate.Reason != ReasonBankNotSelected {
+			t.Fatalf("unselected Jago transfer = %+v", candidate)
+		}
+	})
+	t.Run("spoofed sender with matching body", func(t *testing.T) {
+		f, _ := newActiveJagoFixture(t)
+		selectJagoBank(t, f)
+		setJagoSourceActive(t, f, store.MethodTransfer, true)
+		raw := rawEmailFrom("Jago <fixture@jago.com.example.evil.example>",
+			"You have made a transfer",
+			jagoTransferComplete+"\nTo Penerima Contoh\nAmount Rp75.000\n"+
+				"Transaction Date 30 November 2026 16:47 WIB")
+		candidate := candidateForRaw(t, f, raw, "jago-spoofed")
+		if candidate.Status != "UNRESOLVED" || candidate.Reason != ReasonUnverifiedSender {
+			t.Fatalf("spoofed Jago transfer = %+v", candidate)
+		}
+	})
+}
+
+func TestJagoIncomingCreditNeverImports(t *testing.T) {
+	f, connection := newActiveJagoFixture(t)
+	selectJagoBank(t, f)
+	setJagoSourceActive(t, f, store.MethodTransfer, true)
+	raw := rawEmailFrom("Jago <fixture@jago.com.example>", "You have made a transfer",
+		jagoTransferIncoming+"\nFrom Penerima Contoh\nTo Kantong Contoh\nAmount Rp75.000\n"+
+			"Transaction Date 30 November 2026 16:47 WIB")
+	candidate := candidateForRaw(t, f, raw, "synthetic-jago-incoming")
+	if candidate.Status != "UNRESOLVED" || candidate.Reason != ReasonCreditNotEligible {
+		t.Fatalf("incoming credit = %+v", candidate)
+	}
+	gate, err := f.Service.loadSourceGate(context.Background(), f.Owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Service.importHistoryMessages(context.Background(), connection, "access-1", gate,
+		[]string{"synthetic-jago-incoming"}, true); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.transactionCount(t); got != 0 {
+		t.Fatalf("incoming credit imported %d transactions", got)
+	}
+}
+
+func TestJagoTransferReplayUsesGmailMessageIdentity(t *testing.T) {
+	f, connection := newActiveJagoFixture(t)
+	selectJagoBank(t, f)
+	setJagoSourceActive(t, f, store.MethodTransfer, true)
+	raw := loadV03FixtureRaw(t, "jago-transfer-outgoing-candidate.eml")
+	f.Provider.RawByID = map[string]RawMessage{
+		"synthetic-jago-replay": {ID: "synthetic-jago-replay", Raw: raw},
+		"synthetic-jago-copy":   {ID: "synthetic-jago-copy", Raw: raw},
+	}
+	gate, err := f.Service.loadSourceGate(context.Background(), f.Owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	importOne := func(id string) {
+		t.Helper()
+		if err := f.Service.importHistoryMessages(context.Background(), connection, "access-1",
+			gate, []string{id}, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	importOne("synthetic-jago-replay")
+	if got := f.transactionCount(t); got != 1 {
+		t.Fatalf("first import transactions = %d, want 1", got)
+	}
+	// Without a printed reference, the opaque Gmail message identity is the replay key.
+	importOne("synthetic-jago-replay")
+	if got := f.transactionCount(t); got != 1 {
+		t.Fatalf("same message replay transactions = %d, want 1", got)
+	}
+	// A resent copy with a new message identity looks like a new movement by design; this is the
+	// documented limitation of a reference-less template.
+	importOne("synthetic-jago-copy")
+	if got := f.transactionCount(t); got != 2 {
+		t.Fatalf("new message identity transactions = %d, want 2", got)
+	}
+	var sameMovement int
+	if err := f.Store.DB.QueryRow(`SELECT COUNT(*) FROM transactions WHERE owner_id = ?
+		AND amount_minor = 7500000 AND event_at_ms = ?`, f.Owner,
+		time.Date(2026, 11, 30, 16, 47, 0, 0, jakarta).UnixMilli()).Scan(&sameMovement); err != nil {
+		t.Fatal(err)
+	}
+	if sameMovement != 2 {
+		t.Fatalf("identical amount/time rows = %d, want 2 for distinct message IDs", sameMovement)
+	}
+}
+
+func TestJagoTransferFeeCountedOnceAtTotal(t *testing.T) {
+	f, connection := newActiveJagoFixture(t)
+	selectJagoBank(t, f)
+	setJagoSourceActive(t, f, store.MethodTransfer, true)
+	body := jagoTransferComplete + "\nFrom Kantong Contoh\nTo Penerima Contoh\n" +
+		"Amount Rp100.000\nBiaya Transfer Rp2.500\nTotal Transaksi Rp102.500\n" +
+		"Transaction Date 30 November 2026 16:47 WIB"
+	raw := rawEmailFrom("Jago <fixture@jago.com.example>", "You have made a transfer", body)
+	f.Provider.RawByID = map[string]RawMessage{
+		"synthetic-jago-total": {ID: "synthetic-jago-total", Raw: raw},
+	}
+	gate, err := f.Service.loadSourceGate(context.Background(), f.Owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Service.importHistoryMessages(context.Background(), connection, "access-1", gate,
+		[]string{"synthetic-jago-total"}, true); err != nil {
+		t.Fatal(err)
+	}
+	var count int
+	var amount int64
+	if err := f.Store.DB.QueryRow(`SELECT COUNT(*), COALESCE(MAX(amount_minor), 0)
+		FROM transactions WHERE owner_id = ?`, f.Owner).Scan(&count, &amount); err != nil {
+		t.Fatal(err)
+	}
+	if count != 1 || amount != 10_250_000 {
+		t.Fatalf("transactions = %d, amount = %d; want one 10.250.000 row", count, amount)
+	}
+	var feeRows int
+	if err := f.Store.DB.QueryRow(`SELECT COUNT(*) FROM transactions WHERE owner_id = ?
+		AND amount_minor = 250000`, f.Owner).Scan(&feeRows); err != nil {
+		t.Fatal(err)
+	}
+	if feeRows != 0 {
+		t.Fatalf("fee was imported as a separate transaction")
+	}
+}
+
+func TestActiveJagoTransferSourceStillHoldsGenericVariants(t *testing.T) {
+	f, connection := newActiveJagoFixture(t)
+	selectJagoBank(t, f)
+	setJagoSourceActive(t, f, store.MethodTransfer, true)
+	f.Provider.RawByID = map[string]RawMessage{
+		"synthetic-jago-generic-transfer": {
+			ID: "synthetic-jago-generic-transfer", Raw: loadV03FixtureRaw(t, "jago-transfer.eml")},
+		"synthetic-jago-generic-payment": {
+			ID: "synthetic-jago-generic-payment", Raw: loadV03FixtureRaw(t, "jago-payment.eml")},
+	}
+	gate, err := f.Service.loadSourceGate(context.Background(), f.Owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Service.importHistoryMessages(context.Background(), connection, "access-1", gate,
+		[]string{"synthetic-jago-generic-transfer", "synthetic-jago-generic-payment"}, true); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.transactionCount(t); got != 0 {
+		t.Fatalf("active TRANSFER source imported %d generic Jago rows", got)
+	}
+	rows, err := f.Store.DB.Query(`SELECT reason_code FROM import_skipped WHERE owner_id = ?
+		ORDER BY candidate_ordinal`, f.Owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	reasons := []string{}
+	for rows.Next() {
+		var reason string
+		if err := rows.Scan(&reason); err != nil {
+			t.Fatal(err)
+		}
+		reasons = append(reasons, reason)
+	}
+	if len(reasons) != 2 || reasons[0] != ReasonStatusUnproven ||
+		reasons[1] != ReasonUnsupportedMethod {
+		t.Fatalf("generic variant skip reasons = %v", reasons)
+	}
+}

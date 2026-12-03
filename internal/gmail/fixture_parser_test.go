@@ -95,17 +95,20 @@ func TestV03FixtureParsers(t *testing.T) {
 			direction: "DEBIT",
 		},
 		{
+			// Generic payment status is proven, but the method is not: no QRIS marker exists, so
+			// merchant/tip fields must not promote it to QRIS.
 			name:      "jago-payment.eml",
 			parse:     ParseJagoNotification,
 			status:    "UNRESOLVED",
-			reason:    ReasonQRISMarkerMissing,
-			method:    store.MethodQRIS,
+			reason:    ReasonUnsupportedMethod,
+			method:    "",
 			amount:    4_500_000,
 			eventAt:   time.Date(2026, 11, 12, 16, 35, 0, 0, jakarta),
 			merchant:  "Merchant Example",
 			direction: "DEBIT",
 		},
 		{
+			// Only the generic transfer summary exists, with no completion narrative.
 			name:      "jago-transfer.eml",
 			parse:     ParseJagoNotification,
 			status:    "UNRESOLVED",
@@ -114,6 +117,67 @@ func TestV03FixtureParsers(t *testing.T) {
 			amount:    7_500_000,
 			eventAt:   time.Date(2026, 11, 12, 16, 47, 0, 0, jakarta),
 			merchant:  "Penerima Contoh",
+			direction: "DEBIT",
+		},
+		{
+			// Legacy explicit-QRIS form: the QRIS marker exists, but no QRIS-specific success
+			// marker has been validated. It must never parse.
+			name:      "jago-qr-explicit-older.eml",
+			parse:     ParseJagoNotification,
+			status:    "UNRESOLVED",
+			reason:    ReasonStatusUnproven,
+			method:    store.MethodQRIS,
+			amount:    4_500_000,
+			eventAt:   time.Date(2025, 11, 20, 16, 35, 0, 0, jakarta),
+			merchant:  "Merchant Example QRIS",
+			direction: "DEBIT",
+		},
+		{
+			name:      "jago-qr-failed.eml",
+			parse:     ParseJagoNotification,
+			status:    "UNRESOLVED",
+			reason:    ReasonFailedStatus,
+			method:    "",
+			direction: "DEBIT",
+		},
+		{
+			// Recent payment form: generic successful status, no method marker. It is held as an
+			// unsupported method, never inferred as QRIS.
+			name:      "jago-payment-success-method-unknown.eml",
+			parse:     ParseJagoNotification,
+			status:    "UNRESOLVED",
+			reason:    ReasonUnsupportedMethod,
+			method:    "",
+			amount:    4_500_000,
+			eventAt:   time.Date(2026, 12, 2, 16, 35, 0, 0, jakarta),
+			merchant:  "Merchant Example",
+			direction: "DEBIT",
+		},
+		{
+			// Exact completion narrative is the success marker; no printed reference is needed.
+			name:      "jago-transfer-outgoing-candidate.eml",
+			parse:     ParseJagoNotification,
+			status:    "PARSED",
+			method:    store.MethodTransfer,
+			amount:    7_500_000,
+			eventAt:   time.Date(2026, 11, 30, 16, 47, 0, 0, jakarta),
+			merchant:  "Penerima Contoh",
+			direction: "DEBIT",
+		},
+		{
+			name:      "jago-transfer-failed.eml",
+			parse:     ParseJagoNotification,
+			status:    "UNRESOLVED",
+			reason:    ReasonFailedStatus,
+			method:    "",
+			direction: "DEBIT",
+		},
+		{
+			name:      "jago-top-up-excluded.eml",
+			parse:     ParseJagoNotification,
+			status:    "UNRESOLVED",
+			reason:    ReasonTopUpNotEligible,
+			method:    "",
 			direction: "DEBIT",
 		},
 	}

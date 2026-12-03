@@ -1,0 +1,11 @@
+From: Jago Fixture <fixture@jago.com.example>
+To: fixture@example.invalid
+Subject: You have made a payment to Merchant Example QRIS
+Content-Type: text/html; charset="utf-8"
+Content-Transfer-Encoding: quoted-printable
+MIME-Version: 1.0
+
+<html><body><h1>Transaction Summary</h1><table><tr><td>From</td><td>Kantong C=
+ontoh</td></tr><tr><td>To</td><td>Merchant Example QRIS</td></tr><tr><td>Amou=
+nt</td><td>Rp45.000</td></tr><tr><td>Transaction Date</td><td>20 November 202=
+5 16:35 WIB</td></tr></table></body></html>
