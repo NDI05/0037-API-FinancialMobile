@@ -172,3 +172,9 @@ Panduan [uji API dan Swagger](../../specifications/contracts/FINANCE_MOBILE_V03_
 | Hold | Jago QRIS dan TRANSFER tetap nonaktif; tidak ada migrasi aktivasi pada putaran ini. | Menunggu sampel/otorisasi |
 
 Bukti: [`GMAIL_QRIS_SE_2026-12-03.md`](../evidence/GMAIL_QRIS_SE_2026-12-03.md).
+
+## Callback Gmail di browser — 3 Desember 2026 WIB
+
+- Mode browser menyelesaikan callback OAuth pada halaman HTTP dengan hasil yang dapat dibaca Safari. Android tetap memakai deep link.
+- Build, vet, dan seluruh tes Go lulus. Smoke backend lokal mengembalikan OpenAPI dengan server relatif dan halaman HTML untuk state browser yang tidak valid.
+- Pengujian berikutnya memerlukan persetujuan Google dari akun tester. Verifikasi status koneksi dan panggilan Gmail live pada sesi uji sebelum menghitung impor per bank.

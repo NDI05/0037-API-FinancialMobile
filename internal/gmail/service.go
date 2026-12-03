@@ -193,6 +193,23 @@ type ConnectStart struct {
 
 // Start creates a single-use state plus PKCE verifier and returns the consent URL.
 func (s *Service) Start(ctx context.Context, ownerID string, reconnect bool) (ConnectStart, error) {
+	return s.start(ctx, ownerID, reconnect, "")
+}
+
+const browserStatePrefix = "browser."
+
+// StartBrowser uses the same registered callback. The presentation marker is part of the
+// full state that is stored, hashed and consumed alongside the PKCE verifier.
+func (s *Service) StartBrowser(ctx context.Context, ownerID string, reconnect bool) (ConnectStart, error) {
+	return s.start(ctx, ownerID, reconnect, browserStatePrefix)
+}
+
+// IsBrowserState selects the response format only. Callback still validates the entire state.
+func IsBrowserState(state string) bool {
+	return strings.HasPrefix(state, browserStatePrefix)
+}
+
+func (s *Service) start(ctx context.Context, ownerID string, reconnect bool, statePrefix string) (ConnectStart, error) {
 	now := s.Now()
 	existing, err := s.Store.GetGmailConnection(ctx, ownerID)
 	switch {
@@ -205,6 +222,7 @@ func (s *Service) Start(ctx context.Context, ownerID string, reconnect bool) (Co
 	if err != nil {
 		return ConnectStart{}, err
 	}
+	state = statePrefix + state
 	pkce, err := NewPKCEPair()
 	if err != nil {
 		return ConnectStart{}, err

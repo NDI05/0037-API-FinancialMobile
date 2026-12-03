@@ -15,6 +15,10 @@ callback dan Pub/Sub push. Respons error memakai envelope standar backend.
 
 - Auth: wajib (`Authorization: Bearer <access_token>`).
 - Body: `{}` (opsional `{"reconnect": true}` untuk mengganti koneksi).
+- Untuk uji lewat Safari atau browser desktop, kirim `{"browser": true, "reconnect": true}`
+  dan buka `authorization_url` sebelum kedaluwarsa. Jika callback terdaftar memakai
+  `127.0.0.1`, buka browser pada mesin yang menjalankan backend. Mode browser
+  memakai URI callback Google yang sama.
 - Respons `200`:
   ```json
   {"authorization_url": "https://accounts.google.com/o/oauth2/v2/auth?...",
@@ -28,10 +32,14 @@ callback dan Pub/Sub push. Respons error memakai envelope standar backend.
 
 `GET /v1/gmail/connect/callback?code=...&state=...` (tanpa Bearer; state mengikat owner)
 
-- Sukses: `302 Location: pam://gmail/connected?status=success`
-- Gagal/batal: `302 Location: pam://gmail/connected?status=error&reason=<safe_code>`
+- Android sukses: `302 Location: pam://gmail/connected?status=success`
+- Android gagal/batal: `302 Location: pam://gmail/connected?status=error&reason=<safe_code>`
   dengan `safe_code` mis. `state_invalid`, `state_expired`, `access_denied`, `exchange_failed`,
   `scope_missing`.
+- Mode browser menampilkan halaman hasil dari backend (`200` saat koneksi tersimpan,
+  `400` bila gagal) dan tidak mencoba membuka Android. Untuk memverifikasi koneksi
+  dari sesi yang sama, panggil `GET /v1/gmail/status` dan cek `connected: true`
+  serta `needs_reauth: false`. Keberhasilan callback belum membuktikan impor email.
 - Server menukar `code`, memverifikasi email akun Gmail, menyimpan refresh token
   **terenkripsi** (format crypto yang ada), menandai satu koneksi aktif per owner, dan
   menjadwalkan backfill setahun.

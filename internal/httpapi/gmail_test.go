@@ -117,6 +117,70 @@ func TestGmailDisabledIsExplicit(t *testing.T) {
 	}
 }
 
+func TestGmailBrowserCallback(t *testing.T) {
+	h := newGmailHarness(t)
+	h.register("browser-oauth@example.test")
+	token, _ := h.login("browser-oauth@example.test")
+	startBrowser := func() string {
+		t.Helper()
+		status, body := h.request("POST", "/v1/gmail/connect/start", token,
+			map[string]any{"browser": true, "reconnect": true})
+		if status != http.StatusOK {
+			t.Fatalf("start browser flow = %d", status)
+		}
+		parsed, err := url.Parse(body["authorization_url"].(string))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return parsed.Query().Get("state")
+	}
+
+	const callback = "/v1/gmail/connect/callback"
+	state := startBrowser()
+	path := callback + "?code=code-good&state=" + url.QueryEscape(state)
+	response, body := h.rawRoundTrip("GET", path, nil, nil)
+	if response.StatusCode != http.StatusOK || response.Header.Get("Location") != "" ||
+		response.Header.Get("Content-Type") != "text/html; charset=utf-8" ||
+		response.Header.Get("Cache-Control") != "no-store" ||
+		response.Header.Get("Referrer-Policy") != "no-referrer" ||
+		!strings.Contains(string(body), "Gmail terhubung") {
+		t.Fatalf("unexpected browser callback: status=%d headers=%v", response.StatusCode, response.Header)
+	}
+	for _, value := range []string{"code-good", state, "user@gmail.test", "refresh-1", "pam://"} {
+		if strings.Contains(string(body), value) {
+			t.Fatal("browser callback body exposed callback data or a deep link")
+		}
+	}
+	status, view := h.request("GET", "/v1/gmail/status", token, nil)
+	if status != http.StatusOK || view["connected"] != true || view["needs_reauth"] != false {
+		t.Fatalf("connection status after browser callback = %d", status)
+	}
+
+	response, body = h.rawRoundTrip("GET", path, nil, nil)
+	if response.StatusCode != http.StatusBadRequest || !strings.Contains(string(body), "state_invalid") {
+		t.Fatal("replayed browser state must show an error")
+	}
+	response, body = h.rawRoundTrip("GET", callback+"?error=access_denied&state="+
+		url.QueryEscape(startBrowser()), nil, nil)
+	if response.StatusCode != http.StatusBadRequest || !strings.Contains(string(body), "access_denied") {
+		t.Fatal("denied browser flow must show an error")
+	}
+	state = startBrowser()
+	plainState := strings.TrimPrefix(state, "browser.")
+	response, _ = h.rawRoundTrip("GET", callback+"?code=code-good&state="+url.QueryEscape(plainState), nil, nil)
+	if response.StatusCode != http.StatusFound || !strings.Contains(response.Header.Get("Location"), "state_invalid") {
+		t.Fatal("removing the browser marker must invalidate the OAuth state")
+	}
+	now := time.Now()
+	h.service.Now = func() time.Time { return now }
+	state = startBrowser()
+	now = now.Add(time.Hour)
+	response, body = h.rawRoundTrip("GET", callback+"?code=code-good&state="+url.QueryEscape(state), nil, nil)
+	if response.StatusCode != http.StatusBadRequest || !strings.Contains(string(body), "state_expired") {
+		t.Fatal("expired browser state must show an error")
+	}
+}
+
 func TestGmailOAuthFlowStatusAndOwnerIsolation(t *testing.T) {
 	h := newGmailHarness(t)
 	h.register("gmail-alice@example.test")

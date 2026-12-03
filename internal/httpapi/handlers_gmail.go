@@ -3,6 +3,8 @@ package httpapi
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
+	"html"
 	"io"
 	"net/http"
 	"net/url"
@@ -15,6 +17,7 @@ import (
 // gmailStartRequest is `{}` unless the app wants to replace an existing connection.
 type gmailStartRequest struct {
 	Reconnect bool `json:"reconnect"`
+	Browser   bool `json:"browser"`
 }
 
 type gmailStartResponse struct {
@@ -80,7 +83,11 @@ func (s *Server) gmailConnectStart(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	start, err := service.Start(r.Context(), gmailOwner(r), request.Reconnect)
+	startConnect := service.Start
+	if request.Browser {
+		startConnect = service.StartBrowser
+	}
+	start, err := startConnect(r.Context(), gmailOwner(r), request.Reconnect)
 	switch {
 	case errors.Is(err, gmail.ErrAlreadyConnected):
 		writeError(w, http.StatusConflict, "gmail_already_connected",
@@ -105,23 +112,49 @@ func (s *Server) gmailConnectStart(w http.ResponseWriter, r *http.Request) {
 		authorizationURL = scheme + "://" + r.Host + "/v1/gmail/connect/dev/authorize?state=" +
 			url.QueryEscape(state)
 	}
+	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, gmailStartResponse{
 		AuthorizationURL: authorizationURL,
 		ExpiresAt:        start.ExpiresAt.UTC().Format(time.RFC3339Nano),
 	})
 }
 
-// gmailConnectCallback finishes the OAuth flow and redirects to the app deep link. The query string
-// is never logged; sanitizedRoute folds it into one fixed route label.
+// gmailConnectCallback completes OAuth before choosing a browser result or app deep link.
+// sanitizedRoute keeps the callback query string out of logs.
 func (s *Server) gmailConnectCallback(w http.ResponseWriter, r *http.Request) {
-	if s.Gmail == nil {
-		http.Redirect(w, r, s.gmailRedirect("error", "gmail_disabled"), http.StatusFound)
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	state := r.URL.Query().Get("state")
+	result := gmail.CallbackResult{Status: "error", Reason: "gmail_disabled"}
+	if s.Gmail != nil {
+		result = s.Gmail.Callback(r.Context(), r.URL.Query().Get("code"), state)
+	}
+	if gmail.IsBrowserState(state) {
+		writeGmailBrowserResult(w, result)
 		return
 	}
-	code := r.URL.Query().Get("code")
-	state := r.URL.Query().Get("state")
-	result := s.Gmail.Callback(r.Context(), code, state)
 	http.Redirect(w, r, s.gmailRedirect(result.Status, result.Reason), http.StatusFound)
+}
+
+func writeGmailBrowserResult(w http.ResponseWriter, result gmail.CallbackResult) {
+	status := http.StatusBadRequest
+	title := "Gmail belum terhubung"
+	message := "Kembali ke Finance Mobile dan mulai ulang penautan Gmail. Kode status: " + result.Reason
+	if result.Status == "success" {
+		status = http.StatusOK
+		title = "Gmail terhubung"
+		message = "Izin baca Gmail sudah tersimpan. Anda bisa menutup tab ini."
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'; base-uri 'none'")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.WriteHeader(status)
+	fmt.Fprintf(w, `<!doctype html>
+<html lang="id"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>%s | Finance Mobile</title></head>
+<body><main><h1>%s</h1><p>%s</p></main></body></html>`,
+		html.EscapeString(title), html.EscapeString(title), html.EscapeString(message))
 }
 
 func (s *Server) gmailRedirect(status, reason string) string {
