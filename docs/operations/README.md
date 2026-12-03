@@ -2,6 +2,7 @@
 
 - [Pengembangan lokal dan server](../../README.md#menjalankan-server)
 - [Setup Gmail API dan OAuth](GMAIL_API_SETUP.md)
+- [Pengiriman Delta FCM (HTTP v1)](FCM_DELIVERY.md)
 - [Checklist UAT Gmail milik pemilik (snapshot 24 Nov 2026)](GMAIL_OWNER_UAT_RP0.md)
 - [Deploy host Ubuntu dengan systemd dan Caddy](FREE_HOST_DEPLOYMENT.md)
 - [Template environment](../../.env.example)

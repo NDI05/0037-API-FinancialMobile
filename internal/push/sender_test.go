@@ -53,6 +53,11 @@ func TestFCMSenderPostsNotificationAndReturnsProviderRef(t *testing.T) {
 	if notification["body"] != "2 transaksi baru tercatat." {
 		t.Fatalf("notification = %#v", notification)
 	}
+	android := message["android"].(map[string]any)
+	androidNotification := android["notification"].(map[string]any)
+	if androidNotification["channel_id"] != "pam_transaction_new" {
+		t.Fatalf("android channel = %#v", androidNotification)
+	}
 }
 
 func TestFCMSenderClassifiesPermanentTokenFailures(t *testing.T) {
@@ -176,5 +181,22 @@ func TestServiceAccountTokenSourceRejectsMalformedCredentials(t *testing.T) {
 	}
 	if _, err := NewServiceAccountTokenSource(`{"client_email":"a","private_key":"b"}`, nil); err == nil {
 		t.Fatal("non-PEM key accepted")
+	}
+}
+
+func TestStaticTokenSourceReturnsConfiguredToken(t *testing.T) {
+	if _, err := NewStaticTokenSource("  "); err == nil {
+		t.Fatal("empty access token accepted")
+	}
+	source, err := NewStaticTokenSource("  uat-token  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, err := source.Token(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if token != "uat-token" {
+		t.Fatalf("token = %q", token)
 	}
 }

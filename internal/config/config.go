@@ -52,10 +52,16 @@ type Config struct {
 // service-account key the backend still persists events and deliveries, but never claims a push
 // was delivered.
 type FCM struct {
-	Enabled         bool
-	ProjectID       string
+	Enabled   bool
+	ProjectID string
+	Endpoint  string
+	// Exactly one sender identity source is required when Enabled: a service-account key
+	// (CredentialsJSON) or a pre-issued OAuth2 access token (AccessToken / AccessTokenFile).
+	// The access-token form is a keyless UAT seam; it is not a substitute for a production
+	// workload identity.
 	CredentialsJSON string
-	Endpoint        string
+	AccessToken     string
+	AccessTokenFile string
 	WorkerInterval  time.Duration
 	MaxAttempts     int
 }
@@ -288,6 +294,8 @@ func Load(env map[string]string) (*Config, error) {
 			Enabled:         boolValue(env, "FCM_ENABLED", false),
 			ProjectID:       get(env, "FCM_PROJECT_ID", ""),
 			CredentialsJSON: get(env, "FCM_CREDENTIALS_JSON", ""),
+			AccessToken:     get(env, "FCM_ACCESS_TOKEN", ""),
+			AccessTokenFile: get(env, "FCM_ACCESS_TOKEN_FILE", ""),
 			Endpoint:        get(env, "FCM_ENDPOINT", ""),
 			WorkerInterval:  time.Duration(intValue(env, "FCM_WORKER_INTERVAL_SECONDS", 30)) * time.Second,
 			MaxAttempts:     intValue(env, "FCM_MAX_ATTEMPTS", 5),
@@ -430,8 +438,20 @@ func Load(env map[string]string) (*Config, error) {
 		if strings.TrimSpace(cfg.FCM.ProjectID) == "" {
 			problems = append(problems, "FCM_PROJECT_ID is required when FCM_ENABLED=true")
 		}
-		if strings.TrimSpace(cfg.FCM.CredentialsJSON) == "" {
-			problems = append(problems, "FCM_CREDENTIALS_JSON is required when FCM_ENABLED=true")
+		identities := 0
+		for _, value := range []string{cfg.FCM.CredentialsJSON, cfg.FCM.AccessToken,
+			cfg.FCM.AccessTokenFile} {
+			if strings.TrimSpace(value) != "" {
+				identities++
+			}
+		}
+		if identities == 0 {
+			problems = append(problems, "one of FCM_CREDENTIALS_JSON, FCM_ACCESS_TOKEN or "+
+				"FCM_ACCESS_TOKEN_FILE is required when FCM_ENABLED=true")
+		}
+		if identities > 1 {
+			problems = append(problems, "configure only one of FCM_CREDENTIALS_JSON, "+
+				"FCM_ACCESS_TOKEN or FCM_ACCESS_TOKEN_FILE")
 		}
 		if cfg.FCM.WorkerInterval < 5*time.Second || cfg.FCM.WorkerInterval > time.Hour {
 			problems = append(problems, "FCM_WORKER_INTERVAL_SECONDS must be 5..3600")
