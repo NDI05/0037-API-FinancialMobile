@@ -144,3 +144,14 @@ Bukti: [`GMAIL_JAGO_FOLLOWUP_2026-12-03.md`](../evidence/GMAIL_JAGO_FOLLOWUP_202
 | Batas | URL publik, deploy, Android device UAT, aktivasi Jago, dan data produksi belum dijalankan. | Menunggu otorisasi |
 
 Bukti: [`BACKEND_ANDROID_READINESS_2026-12-03.md`](../evidence/BACKEND_ANDROID_READINESS_2026-12-03.md).
+
+## Sprint pemulihan notifikasi delta — 3 Desember 2026 WIB
+
+| Area | Hasil | Status |
+| --- | --- | --- |
+| Penanda delta | `transactions.notification_eligible` diisi di transaksi insert yang sama oleh batch delta; backfill/recovery/manual/kredit tetap `0`. | PASS unit + migrasi `033` |
+| Rekonsiliasi | Baris delta tanpa event dipulihkan setelah kegagalan tulis atau restart; event key dan PK delivery membuat pass kedua no-op. | PASS unit + fake-provider |
+| Klaim pengiriman | Lease `claimed_until` membuat satu worker menang saat drain paralel; lease kedaluwarsa dipulihkan sebagai retry. | PASS unit |
+| FCM | Klasifikasi token tidak terdaftar vs kegagalan sementara, retry berbatas, dan pembatalan permanen dipertahankan dari `e483d1f`. | PASS `httptest`; live NOT RUN |
+| Build | `gofmt` bersih, `build`, `vet`, dan suite push/store/gmail/config/httpapi PASS pada basis `4ca9680`. | PASS |
+| Batas | Migrasi `033` belum diterapkan ke database nyata; service account/token perangkat FCM, merge, push, dan deploy NOT RUN. | Menunggu akses/otorisasi |

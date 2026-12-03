@@ -98,8 +98,8 @@ func TestUpgradeFrom029KeepsLegacyCoverageSafeAndHoldsJagoSources(t *testing.T) 
 	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations`).Scan(&count); err != nil {
 		t.Fatal(err)
 	}
-	if count != 32 {
-		t.Fatalf("upgraded migrations = %d, want 32", count)
+	if count != 33 {
+		t.Fatalf("upgraded migrations = %d, want 33", count)
 	}
 	var jobBankRows int
 	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM import_job_banks
@@ -157,8 +157,8 @@ func TestUpgradeFrom029KeepsLegacyCoverageSafeAndHoldsJagoSources(t *testing.T) 
 	if err := db2.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations`).Scan(&after); err != nil {
 		t.Fatal(err)
 	}
-	if after != 32 {
-		t.Fatalf("second boot migrations = %d, want 32", after)
+	if after != 33 {
+		t.Fatalf("second boot migrations = %d, want 33", after)
 	}
 	assertJagoSourcesHeld(t, db2)
 	var bankIDAfter, methodCodeAfter sql.NullString

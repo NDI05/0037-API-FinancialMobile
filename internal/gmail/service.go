@@ -635,6 +635,15 @@ type SyncReport struct {
 // all, which is what makes an empty poll cost zero downloads and zero category work.
 func (s *Service) RunOnce(ctx context.Context) (SyncReport, error) {
 	now := s.Now()
+	// A delta batch commits transactions before the notification event is written. If that second
+	// write failed (or the process died before it), the batch replay reports duplicates and the
+	// event would be lost. Reconciling the durable delta markers here runs before any provider
+	// call, so a restart recovers the event even when no mailbox is due for a refresh.
+	if s.Notifier != nil {
+		if _, err := s.Store.ReconcileNotificationBacklog(ctx, 0); err != nil {
+			s.Log.Warn("gmail_notification_backlog_reconcile_failed")
+		}
+	}
 	connections, err := s.Store.ListActiveGmailConnections(ctx, 100)
 	if err != nil {
 		return SyncReport{}, err

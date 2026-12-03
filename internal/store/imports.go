@@ -211,8 +211,14 @@ func (s *Store) GetImportJob(ctx context.Context, ownerID, id string) (ImportJob
 // ImportBatch stores one import page idempotently. It returns the counts, the ids of transactions
 // newly inserted by this page (so callers can enqueue follow-up work without re-reading rows) and
 // whether an identical page was replayed.
+//
+// notifyEligible must be true only for a fresh delta batch. Backfill, history recovery, replay and
+// the device/IMAP import path pass false. When true, every newly inserted DEBIT row is marked
+// notification-eligible in the same transaction as the insert, so a failed notification write can
+// be reconciled later even though the batch replay only sees duplicates (FR-105, NFR-34).
 func (s *Store) ImportBatch(ctx context.Context, ownerID, jobID, batchKey, requestHash string,
-	pageOrdinal int, candidates []ImportCandidate, now time.Time) (ImportBatchCounts, []string, bool, error) {
+	pageOrdinal int, candidates []ImportCandidate, notifyEligible bool,
+	now time.Time) (ImportBatchCounts, []string, bool, error) {
 	if batchKey == "" || len(batchKey) > 200 {
 		return ImportBatchCounts{}, nil, false, fmt.Errorf("batchKey is required")
 	}
@@ -390,20 +396,22 @@ func (s *Store) ImportBatch(ctx context.Context, ownerID, jobID, batchKey, reque
 		// A reparsed notification changes the former (its merchant fields changed), so the latter
 		// is what makes a post-repair re-import a duplicate instead of a new row.
 		transactionID := NewID("tx")
+		eligible := notifyEligible && candidate.Direction == "DEBIT"
 		result, err := tx.ExecContext(ctx, `INSERT INTO transactions
 			(id, owner_id, category_id, bank_id, method_code, direction, source, amount_minor,
 			 currency, event_at_ms, month_id, fingerprint, parser_version, parser_confidence,
 			 category_origin, sensitive_ciphertext, sensitive_iv, sensitive_tag, key_version,
 			 source_ref_ciphertext, source_ref_iv, source_ref_tag, source_ref_key_version,
-			 source_ref_hash, is_internal_transfer, linked_refund_of, revision, created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, 'EMAIL', ?, 'IDR', ?, ?, ?, ?, ?, 'IMPORTED', ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, 0, ?, ?)
+			 source_ref_hash, is_internal_transfer, linked_refund_of, revision,
+			 notification_eligible, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, 'EMAIL', ?, 'IDR', ?, ?, ?, ?, ?, 'IMPORTED', ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, 0, ?, ?, ?)
 			ON CONFLICT DO NOTHING`,
 			transactionID, ownerID, nullableString(candidate.CategoryID),
 			nullableString(candidate.BankID), nullableString(candidate.MethodCode),
 			candidate.Direction, candidate.AmountMinor, candidate.EventAt.UnixMilli(), monthID,
 			candidate.Fingerprint, candidate.ParserVersion, candidate.Confidence,
 			sealed.Ciphertext, sealed.IV, sealed.Tag, s.KeyVersion, refCipher, refIV, refTag,
-			refVersion, refHash, nowString(now), nowString(now))
+			refVersion, refHash, boolInt(eligible), nowString(now), nowString(now))
 		if err != nil {
 			switch {
 			case strings.Contains(err.Error(), "transaction_bank_owner_mismatch"):

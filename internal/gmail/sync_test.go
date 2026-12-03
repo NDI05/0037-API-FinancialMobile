@@ -668,7 +668,7 @@ func TestGmailBackfillMergesExistingIMAPRow(t *testing.T) {
 		MerchantLabel: "KOPI KENANGAN",
 	}
 	if _, _, _, err := f.Store.ImportBatch(ctx, f.Owner, job.ID, "p0", "hash-imap", 0,
-		[]store.ImportCandidate{imapCandidate}, f.Now); err != nil {
+		[]store.ImportCandidate{imapCandidate}, false, f.Now); err != nil {
 		t.Fatal(err)
 	}
 	if got := f.transactionCount(t); got != 1 {

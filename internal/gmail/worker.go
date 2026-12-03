@@ -513,7 +513,7 @@ func (s *Service) importMonthPages(ctx context.Context, connection store.GmailCo
 				importErr := s.withDatabaseRetry(ctx, func() error {
 					var inner error
 					counts, importedIDs, _, inner = s.Store.ImportBatch(ctx, connection.OwnerID, jobID,
-						batchKey, candidatesRequestHash(candidates), pages, candidates, now)
+						batchKey, candidatesRequestHash(candidates), pages, candidates, false, now)
 					return inner
 				})
 				if importErr != nil {
@@ -765,7 +765,7 @@ func (s *Service) importHistoryMessages(ctx context.Context, connection store.Gm
 				var inner error
 				counts, importedIDs, _, inner = s.Store.ImportBatch(ctx, connection.OwnerID,
 					importJob.ID, fmt.Sprintf("delta:%s:%d", importJob.ID, start/100),
-					candidatesRequestHash(chunk), start/100, chunk, now)
+					candidatesRequestHash(chunk), start/100, chunk, notify, now)
 				return inner
 			})
 			if importErr != nil {
