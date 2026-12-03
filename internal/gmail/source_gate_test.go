@@ -243,6 +243,34 @@ func TestSourceGateImportsBRIInterbankAsBRI(t *testing.T) {
 	if candidate.ParserVersion != TemplateBRI {
 		t.Fatalf("parser version = %q", candidate.ParserVersion)
 	}
+	// The interbank template is a BI-FAST debit: the source bank stays BRI and the ledger amount is
+	// principal + fee once. Replaying the same message must not add a row.
+	messageID := "bri-antarbank"
+	gate, err := f.Service.loadSourceGate(context.Background(), f.Owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	connection, err := f.Store.GetGmailConnection(context.Background(), f.Owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Provider.RawByID = map[string]RawMessage{messageID: {
+		ID: messageID, Raw: loadV03FixtureRaw(t, "bri-transfer-antarbank.eml")}}
+	for attempt := 0; attempt < 2; attempt++ {
+		if _, err := f.Service.importHistoryMessages(context.Background(), connection, "access-1",
+			gate, store.GmailSyncJob{ID: store.NewID("gsj")}, []string{messageID}, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var count int
+	var total int64
+	if err := f.Store.DB.QueryRow(`SELECT COUNT(*), COALESCE(SUM(amount_minor), 0)
+		FROM transactions WHERE owner_id = ?`, f.Owner).Scan(&count, &total); err != nil {
+		t.Fatal(err)
+	}
+	if count != 1 || total != 6_250_000 {
+		t.Fatalf("interbank replay rows/total = %d/%d, want 1/6250000", count, total)
+	}
 }
 
 func TestSourceGateRejectsSpoofedSenderWithCorrectBody(t *testing.T) {
@@ -1299,5 +1327,167 @@ func TestActiveJagoTransferSourceStillHoldsGenericVariants(t *testing.T) {
 	if len(reasons) != 2 || reasons[0] != ReasonStatusUnproven ||
 		reasons[1] != ReasonUnsupportedMethod {
 		t.Fatalf("generic variant skip reasons = %v", reasons)
+	}
+}
+
+// The inline layouts added for the 3 December 2026 audit must reach the database with the same
+// bank/method/amount as their stacked counterparts, and a replay must stay one row.
+func TestSourceGateImportsInlineVariantsOnce(t *testing.T) {
+	cases := []struct {
+		name     string
+		fixture  string
+		catalog  string
+		domain   string
+		method   string
+		amount   int64
+		merchant string
+	}{
+		{"mandiri bi fast inline", "mandiri-bi-fast-inline.eml", "bank_mandiri",
+			"bankmandiri.co.id.example", store.MethodBIFast, 10_250_000,
+			"Penerima Contoh Bank Contoh"},
+		{"bri qris inline", "bri-qris-inline.eml", "bank_bri", "bri.co.id.example",
+			store.MethodQRIS, 5_500_000, "Toko Contoh"},
+		{"bri same-bank inline", "bri-transfer-sesama-inline.eml", "bank_bri",
+			"bri.co.id.example", store.MethodTransfer, 9_000_000, "Penerima Contoh"},
+	}
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			f := newSyncFixture(t)
+			f.connect(t, "100")
+			if _, _, err := f.Store.AddUserBank(context.Background(), f.Owner,
+				store.BankSelection{CatalogID: test.catalog}); err != nil {
+				t.Fatal(err)
+			}
+			setFixtureDomains(t, f.Store, test.catalog, test.domain)
+			messageID := "inline-" + strings.ReplaceAll(test.name, " ", "-")
+			raw := loadV03FixtureRaw(t, test.fixture)
+			candidate := candidateForRaw(t, f, raw, messageID)
+			if candidate.Status != "PARSED" || candidate.MethodCode != test.method ||
+				candidate.AmountMinor != test.amount ||
+				candidate.MerchantLabel != test.merchant {
+				t.Fatalf("candidate = %+v, want PARSED/%s/%d/%q", candidate, test.method,
+					test.amount, test.merchant)
+			}
+			gate, err := f.Service.loadSourceGate(context.Background(), f.Owner)
+			if err != nil {
+				t.Fatal(err)
+			}
+			connection, err := f.Store.GetGmailConnection(context.Background(), f.Owner)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for attempt := 0; attempt < 2; attempt++ {
+				if _, err := f.Service.importHistoryMessages(context.Background(), connection,
+					"access-1", gate, store.GmailSyncJob{ID: store.NewID("gsj")},
+					[]string{messageID}, true); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var count int
+			var total int64
+			if err := f.Store.DB.QueryRow(`SELECT COUNT(*), COALESCE(SUM(amount_minor), 0)
+				FROM transactions WHERE owner_id = ?`, f.Owner).Scan(&count, &total); err != nil {
+				t.Fatal(err)
+			}
+			if count != 1 || total != test.amount {
+				t.Fatalf("replay rows/total = %d/%d, want 1/%d", count, total, test.amount)
+			}
+		})
+	}
+}
+
+// A delta replay of an already imported message must increment only the duplicate counter; the
+// ledger row and its amount stay unchanged.
+func TestDeltaReplayKeepsCountersAndTotal(t *testing.T) {
+	f := newSyncFixture(t)
+	connection := f.connect(t, "100")
+	if _, _, err := f.Store.AddUserBank(context.Background(), f.Owner,
+		store.BankSelection{CatalogID: "bank_bri"}); err != nil {
+		t.Fatal(err)
+	}
+	setFixtureDomains(t, f.Store, "bank_bri", "bri.co.id.example")
+	raw := loadV03FixtureRaw(t, "bri-qris.eml")
+	f.Provider.RawByID = map[string]RawMessage{
+		"bri-delta-replay": {ID: "bri-delta-replay", Raw: raw},
+	}
+	f.Provider.HistoryPages = []HistoryPage{
+		{MessageIDs: []string{"bri-delta-replay"}, LatestHistoryID: "950"},
+		{MessageIDs: []string{"bri-delta-replay"}, LatestHistoryID: "951"},
+	}
+	deltaCounts := func() (seen, imported, duplicates int) {
+		t.Helper()
+		if err := f.Store.DB.QueryRow(`SELECT seen_count, imported_count, duplicate_count
+			FROM gmail_sync_jobs WHERE owner_id = ? AND kind = 'DELTA'
+			ORDER BY rowid DESC LIMIT 1`, f.Owner).Scan(&seen, &imported, &duplicates); err != nil {
+			t.Fatal(err)
+		}
+		return seen, imported, duplicates
+	}
+
+	if err := f.Service.runDelta(context.Background(), connection, "access-1"); err != nil {
+		t.Fatal(err)
+	}
+	if seen, imported, duplicates := deltaCounts(); seen != 1 || imported != 1 || duplicates != 0 {
+		t.Fatalf("first delta counts = seen %d imported %d duplicates %d", seen, imported,
+			duplicates)
+	}
+	connection, err := f.Store.GetGmailConnection(context.Background(), f.Owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Service.runDelta(context.Background(), connection, "access-1"); err != nil {
+		t.Fatal(err)
+	}
+	if seen, imported, duplicates := deltaCounts(); seen != 1 || imported != 0 || duplicates != 1 {
+		t.Fatalf("replay delta counts = seen %d imported %d duplicates %d", seen, imported,
+			duplicates)
+	}
+	var count int
+	var total int64
+	if err := f.Store.DB.QueryRow(`SELECT COUNT(*), COALESCE(SUM(amount_minor), 0)
+		FROM transactions WHERE owner_id = ?`, f.Owner).Scan(&count, &total); err != nil {
+		t.Fatal(err)
+	}
+	if count != 1 || total != 5_500_000 {
+		t.Fatalf("replay ledger = %d rows / %d total, want 1/5500000", count, total)
+	}
+}
+
+// Coverage is reported per selected bank, not per owner/month. One backfill scan that imports a
+// Mandiri row and a BRI row must leave both bank summaries COMPLETE with their own counts.
+func TestBackfillTracksCoverageForEachSelectedBank(t *testing.T) {
+	f := newSyncFixture(t)
+	f.connect(t, "100")
+	if _, _, err := f.Store.AddUserBank(context.Background(), f.Owner,
+		store.BankSelection{CatalogID: "bank_bri"}); err != nil {
+		t.Fatal(err)
+	}
+	setFixtureDomains(t, f.Store, "bank_mandiri", "bankmandiri.co.id.example")
+	setFixtureDomains(t, f.Store, "bank_bri", "bri.co.id.example")
+	f.Provider.Pages = []MessageList{{Messages: []MessageRef{
+		{ID: "coverage-mandiri"}, {ID: "coverage-bri"},
+	}}}
+	f.Provider.RawByID = map[string]RawMessage{
+		"coverage-mandiri": {ID: "coverage-mandiri",
+			Raw: loadV03FixtureRaw(t, "mandiri-qris.eml")},
+		"coverage-bri": {ID: "coverage-bri", Raw: loadV03FixtureRaw(t, "bri-qris.eml")},
+	}
+	if _, err := f.Service.RunOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.transactionCount(t); got != 2 {
+		t.Fatalf("transactions = %d, want 2", got)
+	}
+	for _, catalog := range []string{"bank_mandiri", "bank_bri"} {
+		bankID := userBankID(t, f.Store, f.Owner, catalog)
+		summary, err := f.Store.ComputeSummaryForBank(context.Background(), f.Owner, "2026-11",
+			bankID, f.Now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if summary.Coverage != "COMPLETE" || summary.TransactionCount != 1 {
+			t.Fatalf("%s coverage = %s count=%d, want COMPLETE/1", catalog, summary.Coverage,
+				summary.TransactionCount)
+		}
 	}
 }

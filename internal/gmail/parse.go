@@ -119,19 +119,60 @@ func inferDirection(haystack string) string {
 
 // inferLivinMethod distinguishes the three methods the schema accepts. A plain "Pembayaran
 // Berhasil" Livin template is the legacy QRIS form and keeps parsing as QRIS; BI-FAST and transfer
-// markers win over it so a BI-FAST mail is never mislabelled as QRIS.
-func inferLivinMethod(haystack string) string {
-	switch {
-	case hasAny(haystack, "bi fast", "bi-fast", "bifast"):
-		return store.MethodBIFast
-	case qrisPattern.MatchString(haystack):
-		return store.MethodQRIS
-	case hasAny(haystack, "transfer", "pemindahan dana"):
+// markers win over it so a BI-FAST mail is never mislabelled as QRIS. The method is read from the
+// transaction's own "Jenis Transaksi"/"Metode" row first, then from the subject, then from the
+// body, so a footer sentence cannot reclassify a QRIS receipt. Two specific markers in the same
+// scope are ambiguous and stay unresolved.
+func inferLivinMethod(lines []string, subject, haystack string) string {
+	if value, ok := tableValue(lines, "jenis transaksi", "metode", "method"); ok {
+		if livinMethodAmbiguous(value) {
+			return ""
+		}
+		if method := livinSpecificMethod(value); method != "" {
+			return method
+		}
+		if hasAny(value, "transfer", "pemindahan dana") {
+			return store.MethodTransfer
+		}
+		if hasAny(value, "pembayaran", "payment") {
+			return store.MethodQRIS
+		}
+	}
+	if livinMethodAmbiguous(subject) {
+		return ""
+	}
+	if method := livinSpecificMethod(subject); method != "" {
+		return method
+	}
+	if livinMethodAmbiguous(haystack) {
+		return ""
+	}
+	if method := livinSpecificMethod(haystack); method != "" {
+		return method
+	}
+	if hasAny(subject, "transfer", "pemindahan dana") ||
+		hasAny(haystack, "transfer", "pemindahan dana") {
 		return store.MethodTransfer
-	case hasAny(haystack, "pembayaran", "payment"):
+	}
+	if hasAny(subject, "pembayaran", "payment") ||
+		hasAny(haystack, "pembayaran", "payment") {
 		return store.MethodQRIS
 	}
 	return ""
+}
+
+func livinSpecificMethod(text string) string {
+	switch {
+	case hasAny(text, "bi fast", "bi-fast", "bifast"):
+		return store.MethodBIFast
+	case qrisPattern.MatchString(text):
+		return store.MethodQRIS
+	}
+	return ""
+}
+
+func livinMethodAmbiguous(text string) bool {
+	return qrisPattern.MatchString(text) && hasAny(text, "bi fast", "bi-fast", "bifast")
 }
 
 // auditAmounts extracts the printed fee and total and checks them against the principal. A
@@ -199,6 +240,7 @@ func parsePrintedAmount(raw string) (int64, bool) {
 }
 
 func hasAny(haystack string, markers ...string) bool {
+	haystack = strings.ToLower(haystack)
 	for _, marker := range markers {
 		if strings.Contains(haystack, marker) {
 			return true

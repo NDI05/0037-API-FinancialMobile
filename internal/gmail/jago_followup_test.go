@@ -67,6 +67,12 @@ func TestJagoVariantsRequireExactTemplateContext(t *testing.T) {
 			reason:  ReasonTopUpNotEligible,
 		},
 		{
+			name:    "hyphen top up variant",
+			subject: "You have made a top-up",
+			body:    "Transaction Summary\nAmount Rp75.000\nTransaction Date 30 November 2026 16:47 WIB",
+			reason:  ReasonTopUpNotEligible,
+		},
+		{
 			name:    "generic transfer summary",
 			subject: "You have made a transfer",
 			body: "Transaction Summary\nFrom Kantong Contoh\nTo Penerima Contoh\n" +
@@ -554,5 +560,98 @@ func TestJagoWIBDateLayoutsUseAsiaJakarta(t *testing.T) {
 		if _, offset := parsed.Zone(); offset != 7*60*60 {
 			t.Fatalf("offset = %d, want WIB +07:00", offset)
 		}
+	}
+}
+
+// A printed status row that contradicts the completion narrative must win. The audited transfer
+// template has no status field, so this is a rejection-only guard for variants that add one.
+func TestJagoTransferStatusContradictionWins(t *testing.T) {
+	cases := []struct {
+		name   string
+		status string
+		reason string
+	}{
+		{"failed stacked", "Transaction Status\nFailed", ReasonFailedStatus},
+		{"failed inline", "Transaction Status Failed", ReasonFailedStatus},
+		{"pending stacked", "Transaction Status\nPending", ReasonStatusUnproven},
+		{"pending inline", "Transaction Status Tertunda", ReasonStatusUnproven},
+		{"refund stacked", "Transaction Status\nRefund", ReasonRefundNotEligible},
+		{"reversal inline", "Transaction Status Reversal", ReasonReversalNotEligible},
+	}
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			body := "Hi Contoh, " + jagoTransferComplete +
+				" to Penerima Contoh. Here are the details:\nFrom Kantong Contoh\n" +
+				"To Penerima Contoh\nAmount Rp75.000\n" +
+				"Transaction Date 30 November 2026 16:47 WIB\n" + test.status
+			parsed := ParseJagoNotification(syntheticJagoMessage(t, "You have made a transfer", body))
+			if parsed.Status != "UNRESOLVED" || parsed.Reason != test.reason {
+				t.Fatalf("status/reason = %s/%s, want UNRESOLVED/%s",
+					parsed.Status, parsed.Reason, test.reason)
+			}
+			if parsed.MethodCode != store.MethodTransfer {
+				t.Fatalf("method = %q, want %q", parsed.MethodCode, store.MethodTransfer)
+			}
+		})
+	}
+}
+
+// Incoming and refund subjects are rejection-only guards. They must never become a debit, and a
+// generic unsupported_template reason would hide why the notification was held.
+func TestJagoIncomingAndRefundSubjectsRejected(t *testing.T) {
+	body := "From Penerima Contoh\nTo Kantong Contoh\nAmount Rp75.000\n" +
+		"Transaction Date 30 November 2026 16:47 WIB"
+	cases := []struct {
+		subject   string
+		reason    string
+		direction string
+	}{
+		{"You have received some money", ReasonCreditNotEligible, "CREDIT"},
+		{"You have received a refund", ReasonRefundNotEligible, "CREDIT"},
+		{"Refund for your payment", ReasonRefundNotEligible, "CREDIT"},
+	}
+	for _, test := range cases {
+		t.Run(test.subject, func(t *testing.T) {
+			parsed := ParseJagoNotification(syntheticJagoMessage(t, test.subject, body))
+			if parsed.Status != "UNRESOLVED" || parsed.Reason != test.reason {
+				t.Fatalf("status/reason = %s/%s, want UNRESOLVED/%s",
+					parsed.Status, parsed.Reason, test.reason)
+			}
+			if parsed.Direction != test.direction {
+				t.Fatalf("direction = %q, want %q", parsed.Direction, test.direction)
+			}
+		})
+	}
+}
+
+// A non-zero tip is the one audited field the template cannot reconcile: Amount may already include
+// the tip, or the tip may be additional. Neither answer can be proven without a printed total, so the
+// parser holds the message instead of importing an amount that might omit the tip.
+func TestJagoQRISNonZeroTipIsHeldNotGuessed(t *testing.T) {
+	table := "Transaction Summary\nFrom\nKantong Contoh\nTo\nToko Contoh\n" +
+		"Amount\nRp45.000\nTransaction Date\n02 December 2026, 16:35 WIB\n" +
+		"Transaction Status\nSuccessful\nAcquirer Name\nAcquirer Contoh\n" +
+		"Merchant Location\nLokasi Contoh\nTerminal ID\nTRM-CONTOH-01\n" +
+		"Customer PAN\n9360054200000000000\nTip Amount\nRp5.000"
+	cases := []struct {
+		name string
+		body string
+	}{
+		{"no printed total", table},
+		{"unaudited total row", table + "\nTotal\nRp50.000"},
+	}
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			parsed := ParseJagoNotification(syntheticJagoMessage(t,
+				"You have made a payment to Toko Contoh", test.body))
+			if parsed.Status != "UNRESOLVED" || parsed.Reason != ReasonFeeTotalMismatch {
+				t.Fatalf("status/reason = %s/%s, want UNRESOLVED/%s",
+					parsed.Status, parsed.Reason, ReasonFeeTotalMismatch)
+			}
+			if parsed.AmountMinor != 0 || parsed.ImportAmountMinor() != 0 {
+				t.Fatalf("tip amount was guessed: principal=%d import=%d",
+					parsed.AmountMinor, parsed.ImportAmountMinor())
+			}
+		})
 	}
 }

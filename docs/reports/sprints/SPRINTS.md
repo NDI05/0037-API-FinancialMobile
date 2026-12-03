@@ -144,3 +144,17 @@ Bukti: [`GMAIL_JAGO_FOLLOWUP_2026-12-03.md`](../evidence/GMAIL_JAGO_FOLLOWUP_202
 | Batas | URL publik, deploy, Android device UAT, aktivasi Jago, dan data produksi belum dijalankan. | Menunggu otorisasi |
 
 Bukti: [`BACKEND_ANDROID_READINESS_2026-12-03.md`](../evidence/BACKEND_ANDROID_READINESS_2026-12-03.md).
+
+## Sprint QRIS Gmail dan gerbang transfer — 3 Desember 2026 WIB
+
+| Area | Hasil | Status |
+| --- | --- | --- |
+| Jago QRIS | Tabel issuer dengan urutan label audit, NSS `93600542`, dan status `Successful` adalah satu-satunya bentuk `PARSED`; QRIS lama, pembayaran generik, PAN asing, status gagal, dan tip nonnol ditahan dengan alasan stabil. | PASS sintetis; tip nonnol BLOCKED |
+| Jago TRANSFER | Pembuka penyelesaian tervalidasi, tabel From/To/Amount/Date, status gagal/tertunda menang, rekening sendiri/VA/top-up/masuk/refund ditolak, nominal pokok+biaya sekali. | PASS sintetis |
+| Mandiri/BRI | Mandiri QRIS/BI-FAST dan BRI QRIS/sesama/antarbank, termasuk bentuk inline, PASS parser→database; kontrol gagal/VA/pending/own-account menolak tanpa baris. | PASS sintetis |
+| Metode | Metode BRI/Livin dibaca dari `Jenis Transaksi`/subjek lebih dulu; footer BI-FAST tidak menimpa QRIS; dua penanda spesifik ditahan `unsupported_method`. | PASS unit |
+| Replay dan coverage | Replay delta `seen=1`/`imported=0`/`duplicate=1` tanpa perubahan baris/total; coverage Mandiri dan BRI masing-masing `COMPLETE` dengan hitungan sendiri. | PASS |
+| Verifikasi | `gofmt`, `build`, `vet`, `test ./... -count=1`, dan `git diff --check` PASS. | PASS lokal |
+| Hold | Jago QRIS dan TRANSFER tetap nonaktif; tidak ada migrasi aktivasi pada putaran ini. | Menunggu sampel/otorisasi |
+
+Bukti: [`GMAIL_QRIS_SE_2026-12-03.md`](../evidence/GMAIL_QRIS_SE_2026-12-03.md).

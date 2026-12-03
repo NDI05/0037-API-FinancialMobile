@@ -151,6 +151,48 @@ func TestV03FixtureParsers(t *testing.T) {
 			direction: "DEBIT",
 		},
 		{
+			// A failed QRIS template still names the method, but the failed marker wins before any
+			// amount or merchant can be imported.
+			name:      "bri-qris-failed.eml",
+			parse:     ParseBRINotification,
+			status:    "UNRESOLVED",
+			reason:    ReasonFailedStatus,
+			method:    store.MethodQRIS,
+			direction: "DEBIT",
+		},
+		{
+			name:      "bri-transfer-own-account.eml",
+			parse:     ParseBRINotification,
+			status:    "UNRESOLVED",
+			reason:    ReasonOwnAccountTransfer,
+			method:    store.MethodTransfer,
+			direction: "DEBIT",
+		},
+		{
+			name:      "bri-transfer-va.eml",
+			parse:     ParseBRINotification,
+			status:    "UNRESOLVED",
+			reason:    ReasonVANotEligible,
+			method:    store.MethodTransfer,
+			direction: "DEBIT",
+		},
+		{
+			name:      "bri-transfer-pending.eml",
+			parse:     ParseBRINotification,
+			status:    "UNRESOLVED",
+			reason:    ReasonStatusUnproven,
+			method:    store.MethodTransfer,
+			direction: "DEBIT",
+		},
+		{
+			name:      "mandiri-qris-failed.eml",
+			parse:     ParseLivinNotification,
+			status:    "UNRESOLVED",
+			reason:    ReasonFailedStatus,
+			method:    store.MethodQRIS,
+			direction: "DEBIT",
+		},
+		{
 			// Generic payment status is proven, but the method is not: no QRIS marker exists, so
 			// merchant/tip fields must not promote it to QRIS.
 			name:      "jago-payment.eml",

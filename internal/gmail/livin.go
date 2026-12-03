@@ -155,6 +155,7 @@ func mustLoadJakarta() *time.Location {
 func ParseLivinNotification(decoded DecodedMessage) ParsedNotification {
 	lines := NormalizeLines(decoded.Subject + "\n" + decoded.Text)
 	haystack := strings.ToLower(decoded.Subject + "\n" + decoded.Text)
+	subject := strings.ToLower(strings.Join(strings.Fields(decoded.Subject), " "))
 	if !looksLikeLivin(haystack) {
 		return ParsedNotification{Status: "UNRESOLVED", Reason: ReasonTemplateUnknown}
 	}
@@ -162,7 +163,7 @@ func ParseLivinNotification(decoded DecodedMessage) ParsedNotification {
 		Status:      "UNRESOLVED",
 		Direction:   inferDirection(haystack),
 		Description: truncate(sanitize(decoded.Subject), 200),
-		MethodCode:  inferLivinMethod(haystack),
+		MethodCode:  inferLivinMethod(lines, subject, haystack),
 	}
 	if reason := ineligibleReason(haystack); reason != "" {
 		result.Reason = reason
@@ -172,6 +173,12 @@ func ParseLivinNotification(decoded DecodedMessage) ParsedNotification {
 	// a bank name alone is not success.
 	if !successPattern.MatchString(haystack) {
 		result.Reason = ReasonStatusUnproven
+		return result
+	}
+	if result.MethodCode == "" {
+		// The body looked like Livin but no method marker could be proven (for example a QRIS
+		// subject that also names BI-FAST). Never let the gate guess a method from the bank.
+		result.Reason = ReasonUnsupportedMethod
 		return result
 	}
 	reference := ""

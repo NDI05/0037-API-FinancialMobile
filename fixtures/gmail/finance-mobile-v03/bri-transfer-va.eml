@@ -1,0 +1,7 @@
+From: Fixture <fixture@bri.co.id.example>
+To: fixture@example.invalid
+Subject: Pemindahan Dana Sesama Rekening BRI
+Content-Type: text/html; charset="utf-8"
+MIME-Version: 1.0
+
+<html><body><h1>Transaksi Berhasil</h1><table><tr><td>Tanggal</td><td>12 Nov 2026 15:12 WIB</td></tr><tr><td>Nomor Referensi</td><td>900000000011</td></tr><tr><td>Jenis Transaksi</td><td>Transfer Bank BRI</td></tr><tr><td>Bank Tujuan</td><td>BANK BRI</td></tr><tr><td>Nama Tujuan</td><td>Virtual Account 1234567890</td></tr><tr><td>Nominal</td><td>Rp90.000</td></tr><tr><td>Biaya Admin</td><td>Rp0</td></tr><tr><td>Total</td><td>Rp90.000</td></tr></table></body></html>
