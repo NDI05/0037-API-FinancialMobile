@@ -230,7 +230,7 @@ Bukti: [`LIVE_CLOSURE_2026-12-03.md`](../evidence/LIVE_CLOSURE_2026-12-03.md),
 | FCM AC11 | Foreground/background/closed menampilkan teks generik; force-stop tidak tampil (delivery `SENT`); multi = satu notifikasi jumlah; opt-out dan izin ditolak tidak menampilkan; replay/restart/klaim paralel PASS. | PASS |
 | Tap FR-106 | SystemUI meluncurkan `com.pam.recap.action.OPEN_TRANSACTIONS`; action yang sama membuka layar Transaksi setelah sesi valid. | PASS dengan catatan |
 | Build/QA | `gofmt`, `build`, `vet`, `test ./... -count=1`, migrasi, OpenAPI, dan smoke 4 endpoint 200 PASS pada `73fcea3`. | PASS |
-| Push/CI | Branch fitur belum di-push saat laporan ditulis; `ci.yml` berjalan pada `feat/**`. | PENDING |
+| Push/CI | Branch `02ef1ba` di-push; CI run `47173045060` PASS (`go vet`, `go test`, `go build`). | PASS |
 | Merge/deploy | `main`/host UAT masih `24d22ec`; migrasi `034`/`035` belum diterapkan di host. | Menunggu otorisasi |
 
 Bukti: [`LIVE_JAGO_ACTIVATION_2026-12-04.md`](../evidence/LIVE_JAGO_ACTIVATION_2026-12-04.md),
@@ -238,4 +238,4 @@ Bukti: [`LIVE_JAGO_ACTIVATION_2026-12-04.md`](../evidence/LIVE_JAGO_ACTIVATION_2
 [`QA_RELEASE_READINESS_2026-12-04.md`](../evidence/QA_RELEASE_READINESS_2026-12-04.md).
 
 Sisa gate rilis: satu email bank asli untuk membuktikan DELTA live, bukti total debit QRIS
-bertip, hasil CI setelah push, dan otorisasi merge/deploy ke `main`/`deploy-host`.
+bertip, dan otorisasi merge/deploy ke `main`/`deploy-host`.

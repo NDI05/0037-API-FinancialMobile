@@ -4,6 +4,7 @@
 **Branch:** `feat/finance-mobile-live-closure`
 **Baseline:** `b203ced2be4a096e827399dd9f5799326049d9b2`
 **SHA kode yang diuji:** `73fcea3a7f886f8d1c487a411e57ba4a8b3f3b14`
+**SHA branch yang di-push/CI:** `02ef1ba8490c4d04a83ac58a2c2d6fdf28484c4e`
 **Lingkungan:** macOS lokal, Go 1.27.4, SQLite sementara, port smoke `18105`
 **Sifat verifikasi:** dijalankan inline oleh lane SE setelah subagen QA terkena batas kuota.
 Ini bukan auditor independen; bukti mentah dan perintah reproduksi disertakan agar dapat
@@ -30,7 +31,7 @@ individu, nama merchant, nomor rekening, token, kredensial, atau PII.
 | Tap FR-106 | **PASS dengan catatan** | Action `OPEN_TRANSACTIONS` terekam live; layar Transaksi terverifikasi. |
 | DELTA email asli | **BLOCKED** | Siklus kosong `0/0/0/0`; belum ada email bank baru. |
 | QRIS bertip positif | **BLOCKED** | Parser menahan; belum ada bukti total debit. |
-| Push/CI | **PENDING** | Branch belum di-push saat laporan ditulis; workflow `ci.yml` berjalan pada `feat/**`. |
+| Push/CI | **PASS** | `02ef1ba` di-push; run `47173045060` PASS (`go vet`, `go test`, `go build`). |
 | Merge/deploy | **NOT RUN** | Menunggu otorisasi pemilik. |
 
 ## 2. Build, vet, dan test
@@ -166,6 +167,7 @@ Ringkasan dari [`LIVE_FCM_AC11_2026-12-04.md`](LIVE_FCM_AC11_2026-12-04.md):
 | Merge `main` | NOT RUN |
 | Deploy `deploy-host` | NOT RUN |
 | Migrasi host | NOT RUN |
+| CI branch fitur | PASS — run `47173045060` pada `02ef1ba` |
 
 Workflow:
 
@@ -187,13 +189,14 @@ otorisasi pemilik terpisah.
    dengan action yang sama; sesi paralel melakukan force-stop tepat setelah tap.
 5. **Verifikasi bukan auditor independen** — dijalankan inline setelah subagen QA terkena batas
    kuota. Bukti mentah dan perintah reproduksi tersedia untuk audit ulang.
-6. **CI belum dijalankan** — branch belum di-push saat laporan ditulis; hasil CI harus dicocokkan
-   setelah push.
+6. **CI sudah PASS** — run `47173045060` pada `02ef1ba` lulus `go vet`, `go test`, dan
+   `go build`; commit dokumentasi lanjutan tidak mengubah kode.
 7. **Merge/deploy belum diotorisasi** — tidak ada perubahan pada `main`, host, atau data produksi.
 
 ## 11. Status penutupan
 
-Kandidat `73fcea3` **layak diajukan** untuk merge/deploy dengan catatan:
+Kandidat `73fcea3` (branch `02ef1ba`, CI run `47173045060` PASS) **layak diajukan** untuk
+merge/deploy dengan catatan:
 
 - Semua gate statis dan runtime lokal PASS.
 - Jago dan FCM live PASS pada salinan/emulator.
