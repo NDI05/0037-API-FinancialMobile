@@ -56,11 +56,56 @@ func TestFCMSenderPostsNotificationAndReturnsProviderRef(t *testing.T) {
 }
 
 func TestFCMSenderClassifiesPermanentTokenFailures(t *testing.T) {
-	for _, status := range []string{"UNREGISTERED", "INVALID_ARGUMENT", "SENDER_ID_MISMATCH"} {
-		t.Run(status, func(t *testing.T) {
+	tests := []struct {
+		name       string
+		statusCode int
+		body       string
+		permanent  bool
+	}{
+		{
+			name:       "unregistered token",
+			statusCode: http.StatusNotFound,
+			body:       `{"error":{"code":404,"status":"NOT_FOUND","details":[{"@type":"type.googleapis.com/google.firebase.fcm.v1.FcmError","errorCode":"UNREGISTERED"}]}}`,
+			permanent:  true,
+		},
+		{
+			name:       "invalid token",
+			statusCode: http.StatusBadRequest,
+			body:       `{"error":{"code":400,"status":"INVALID_ARGUMENT","details":[{"@type":"type.googleapis.com/google.firebase.fcm.v1.FcmError","errorCode":"INVALID_ARGUMENT"}]}}`,
+			permanent:  true,
+		},
+		{
+			name:       "sender mismatch",
+			statusCode: http.StatusForbidden,
+			body:       `{"error":{"code":403,"status":"PERMISSION_DENIED","details":[{"@type":"type.googleapis.com/google.firebase.fcm.v1.FcmError","errorCode":"SENDER_ID_MISMATCH"}]}}`,
+			permanent:  true,
+		},
+		{
+			name:       "invalid message payload",
+			statusCode: http.StatusBadRequest,
+			body:       `{"error":{"code":400,"status":"INVALID_ARGUMENT","details":[{"@type":"type.googleapis.com/google.rpc.BadRequest","fieldViolations":[{"field":"message.data"}]}]}}`,
+		},
+		{
+			name:       "generic permission failure",
+			statusCode: http.StatusForbidden,
+			body:       `{"error":{"code":403,"status":"PERMISSION_DENIED"}}`,
+		},
+		{
+			name:       "generic not found",
+			statusCode: http.StatusNotFound,
+			body:       `{"error":{"code":404,"status":"NOT_FOUND"}}`,
+		},
+		{
+			name:       "provider unavailable",
+			statusCode: http.StatusServiceUnavailable,
+			body:       `{"error":{"code":503,"status":"UNAVAILABLE"}}`,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-				w.WriteHeader(http.StatusBadRequest)
-				_, _ = w.Write([]byte(`{"error":{"status":"` + status + `"}}`))
+				w.WriteHeader(test.statusCode)
+				_, _ = w.Write([]byte(test.body))
 			}))
 			defer server.Close()
 			sender, err := NewFCMSender("demo", server.URL, server.Client(), staticTokenSource("t"))
@@ -68,8 +113,8 @@ func TestFCMSenderClassifiesPermanentTokenFailures(t *testing.T) {
 				t.Fatal(err)
 			}
 			_, err = sender.Send(context.Background(), "bad-token", Notification{})
-			if !IsPermanent(err) {
-				t.Fatalf("%s error = %v, want permanent", status, err)
+			if err == nil || IsPermanent(err) != test.permanent {
+				t.Fatalf("send error = %v, want permanent=%v", err, test.permanent)
 			}
 		})
 	}

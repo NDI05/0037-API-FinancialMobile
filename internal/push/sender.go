@@ -245,16 +245,28 @@ func (s *FCMSender) Send(ctx context.Context, token string,
 		return result.Name, nil
 	}
 	providerErr := fmt.Errorf("fcm returned %d", response.StatusCode)
-	if response.StatusCode == http.StatusBadRequest || response.StatusCode == http.StatusNotFound {
+	switch response.StatusCode {
+	case http.StatusBadRequest, http.StatusForbidden, http.StatusNotFound:
 		var failure struct {
 			Error struct {
-				Status string `json:"status"`
+				Details []struct {
+					Type      string `json:"@type"`
+					ErrorCode string `json:"errorCode"`
+				} `json:"details"`
 			} `json:"error"`
 		}
-		_ = json.Unmarshal(payload, &failure)
-		switch failure.Error.Status {
-		case "INVALID_ARGUMENT", "UNREGISTERED", "SENDER_ID_MISMATCH":
-			return "", PermanentError{Err: providerErr}
+		if json.Unmarshal(payload, &failure) == nil {
+			for _, detail := range failure.Error.Details {
+				// A generic INVALID_ARGUMENT may describe the payload. Only FCM-specific
+				// error details distinguish a rejected registration token.
+				if detail.Type != "type.googleapis.com/google.firebase.fcm.v1.FcmError" {
+					continue
+				}
+				switch detail.ErrorCode {
+				case "INVALID_ARGUMENT", "UNREGISTERED", "SENDER_ID_MISMATCH":
+					return "", PermanentError{Err: providerErr}
+				}
+			}
 		}
 	}
 	return "", providerErr
