@@ -51,7 +51,7 @@ func ParseBRINotification(decoded DecodedMessage) ParsedNotification {
 	result.Reference = truncate(sanitize(reference), 64)
 
 	merchant, _ := tableValue(lines, "nama merchant", "merchant", "alias penerima", "penerima",
-		"nama penerima", "recipient")
+		"nama penerima", "nama tujuan", "recipient")
 	switch {
 	case merchant == "":
 		result.Reason = ReasonMerchantMissing

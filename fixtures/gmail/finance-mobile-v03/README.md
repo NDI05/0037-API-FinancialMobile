@@ -6,8 +6,11 @@ Enam lampiran asli berhasil dibaca sebagai email MIME dengan isi HTML. Folder in
 |---|---|---|
 | `mandiri-bi-fast.eml` | Mandiri/Livin, transfer keluar BI-FAST | Judul transfer dan status `Berhasil`. Tersedia tanggal, nominal pokok, biaya, total, serta referensi BI-FAST. |
 | `mandiri-qris.eml` | Mandiri/Livin, pembayaran QRIS | Status `Berhasil`, merchant, tanggal, nominal, biaya admin nol, total, dan referensi. Nilai sintetis. |
+| `mandiri-bi-fast-inline.eml` | Mandiri/Livin, BI-FAST bentuk inline | Label dan nilai berada pada baris yang sama untuk tanggal/nominal/biaya/total, sedangkan nilai `Penerima` memuat bank dan nomor rekening. Menguji pemisahan nama aman dan timestamp berdetik. Nilai sintetis. |
 | `bri-qris.eml` | BRI, pembayaran QRIS | Subjek `Pembelian QRIS Berhasil`; jenis `QRIS Bayar`. Tersedia referensi, tanggal, nominal, biaya dan total. |
+| `bri-qris-inline.eml` | BRI, pembayaran QRIS bentuk inline | Tanggal dan nilai lain berada pada baris label yang sama, dengan timestamp berdetik setelah koma. Nilai sintetis. |
 | `bri-transfer-sesama.eml` | BRI, transfer sesama BRI | Isi `Transaksi Berhasil` dan `Transfer Bank BRI`. Tersedia referensi, tanggal, nominal, biaya dan total. |
+| `bri-transfer-sesama-inline.eml` | BRI, transfer sesama BRI bentuk inline | Memakai label `Nama Tujuan` dan timestamp `... , HH:MM:SS WIB`. Nilai sintetis. |
 | `bri-transfer-antarbank.eml` | BRI, transfer antarbank BI-FAST | Isi `Transaksi Berhasil` dan `Transfer BI-FAST`. Bank tujuan dapat berbeda dari BRI. |
 | `jago-payment.eml` | Jago, pembayaran generik lama | Status `Successful`, detail merchant, tanpa penanda QRIS. Tetap DITAHAN sebagai kontrol bahwa templat generik tidak boleh diaktifkan. |
 | `jago-transfer.eml` | Jago, transfer generik lama | Hanya ringkasan transaksi tanpa narasi penyelesaian atau status sukses. Tetap DITAHAN sebagai kontrol bahwa kata transfer saja bukan bukti sukses. |

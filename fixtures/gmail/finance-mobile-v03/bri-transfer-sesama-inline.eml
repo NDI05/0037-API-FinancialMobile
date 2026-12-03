@@ -1,0 +1,7 @@
+From: Fixture <fixture@bri.co.id.example>
+To: fixture@example.invalid
+Subject: Pemindahan Dana Sesama Rekening BRI
+Content-Type: text/html; charset="utf-8"
+MIME-Version: 1.0
+
+<html><body><h1>Transaksi Berhasil</h1><table><tr><td>Tanggal 12 Nov 2026 , 15:12:23 WIB</td></tr><tr><td>Nomor Referensi 900000000008</td></tr><tr><td>Sumber Dana Contoh</td></tr><tr><td>Jenis Transaksi Transfer Bank BRI</td></tr><tr><td>Bank Tujuan BANK BRI</td></tr><tr><td>Nama Tujuan Penerima Contoh</td></tr><tr><td>Nominal Rp90.000</td></tr><tr><td>Biaya Admin Rp0</td></tr><tr><td>Total Rp90.000</td></tr></table></body></html>

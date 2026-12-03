@@ -56,6 +56,21 @@ func TestV03FixtureParsers(t *testing.T) {
 			direction: "DEBIT",
 		},
 		{
+			// Real inline layout: the recipient value appends the destination bank and account
+			// number. Only the safe name portion may become MerchantLabel.
+			name:      "mandiri-bi-fast-inline.eml",
+			parse:     ParseLivinNotification,
+			status:    "PARSED",
+			method:    store.MethodBIFast,
+			amount:    10_000_000,
+			fee:       250_000,
+			total:     10_250_000,
+			eventAt:   time.Date(2026, 11, 12, 14, 20, 15, 0, jakarta),
+			merchant:  "Penerima Contoh Bank Contoh",
+			reference: "900000000006",
+			direction: "DEBIT",
+		},
+		{
 			name:      "mandiri-qris.eml",
 			parse:     ParseLivinNotification,
 			status:    "PARSED",
@@ -79,6 +94,34 @@ func TestV03FixtureParsers(t *testing.T) {
 			eventAt:   time.Date(2026, 11, 12, 15, 1, 0, 0, jakarta),
 			merchant:  "Toko Contoh",
 			reference: "900000000002",
+			direction: "DEBIT",
+		},
+		{
+			// Real inline BRImo layout: a timestamp with seconds after a comma.
+			name:      "bri-qris-inline.eml",
+			parse:     ParseBRINotification,
+			status:    "PARSED",
+			method:    store.MethodQRIS,
+			amount:    5_500_000,
+			fee:       0,
+			total:     5_500_000,
+			eventAt:   time.Date(2026, 11, 12, 15, 1, 23, 0, jakarta),
+			merchant:  "Toko Contoh",
+			reference: "900000000007",
+			direction: "DEBIT",
+		},
+		{
+			// Real inline BRImo layout uses Nama Tujuan and a space before the timestamp comma.
+			name:      "bri-transfer-sesama-inline.eml",
+			parse:     ParseBRINotification,
+			status:    "PARSED",
+			method:    store.MethodTransfer,
+			amount:    9_000_000,
+			fee:       0,
+			total:     9_000_000,
+			eventAt:   time.Date(2026, 11, 12, 15, 12, 23, 0, jakarta),
+			merchant:  "Penerima Contoh",
+			reference: "900000000008",
 			direction: "DEBIT",
 		},
 		{

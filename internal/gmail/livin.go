@@ -125,6 +125,9 @@ var (
 		"2 Jan 2006, 03:04 PM",
 		"2 Jan 2006 03:04 PM",
 		"02 January 2006, 15:04",
+		"02 January 2006, 15:04:05",
+		"02 Jan 2006, 15:04:05",
+		"2 Jan 2006, 15:04:05",
 		"02 Jan 2006",
 		"2 Jan 2006",
 		"02/01/2006 15:04:05",
@@ -253,7 +256,7 @@ func findLabel(lines []string, reference string) string {
 		value := ""
 		if match := labelKeyPattern.FindStringSubmatch(line); match != nil {
 			key = strings.ToLower(strings.TrimSpace(match[1]))
-			value = strings.TrimSpace(match[2])
+			value = stripRecipientAccountSuffix(strings.TrimSpace(match[2]))
 			if looksLikeFieldValue(value) {
 				continue
 			}
@@ -267,12 +270,13 @@ func findLabel(lines []string, reference string) string {
 				value = candidate
 				break
 			}
+			value = stripRecipientAccountSuffix(value)
 			if looksLikeFieldValue(value) {
 				continue
 			}
 		} else if match := labelSpacePattern.FindStringSubmatch(line); match != nil {
 			key = strings.ToLower(strings.TrimSpace(match[1]))
-			value = strings.TrimSpace(match[2])
+			value = stripRecipientAccountSuffix(strings.TrimSpace(match[2]))
 			if looksLikeFieldValue(value) {
 				continue
 			}
@@ -291,6 +295,23 @@ func findLabel(lines []string, reference string) string {
 		}
 	}
 	return best
+}
+
+// stripRecipientAccountSuffix removes the account number printed after the recipient name on one
+// line ("Nama Bank - 1234567890"). The suffix must be a pure identifier; the remaining name is
+// still checked by looksLikeFieldValue so a name containing a PAN/reference is never accepted.
+func stripRecipientAccountSuffix(value string) string {
+	value = strings.TrimSpace(value)
+	index := strings.LastIndex(value, " - ")
+	if index <= 0 {
+		return value
+	}
+	left := strings.TrimSpace(value[:index])
+	right := strings.TrimSpace(value[index+3:])
+	if left == "" || !isIdentifierLabel(right) {
+		return value
+	}
+	return left
 }
 
 func isReferenceValue(value, reference string) bool {
@@ -622,6 +643,9 @@ func parseDateValue(raw string) (time.Time, bool) {
 		}
 	}
 	raw = timezoneTokenPattern.ReplaceAllString(raw, "")
+	// Some inline templates print a space before the date/time comma ("12 Nov 2026 , 15:01:23").
+	// The layouts expect the comma attached to the date, so normalize that separator first.
+	raw = strings.ReplaceAll(raw, " ,", ",")
 	raw = strings.Join(strings.Fields(raw), " ")
 	// A stacked line starts with the label and its colon ("Tanggal: 24 Nov 2026"); the layouts do
 	// not accept surrounding punctuation, so trim it after the label words are gone.
