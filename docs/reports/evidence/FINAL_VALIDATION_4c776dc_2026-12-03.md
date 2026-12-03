@@ -176,7 +176,7 @@ tampil di perangkat.
 | `gofmt -l .` | bersih |
 | `go build ./...` | PASS |
 | `go vet ./...` | PASS |
-| `go test ./... -count=1` | PASS — 14 paket |
+| `go test ./... -count=1` | PASS — 13 paket tes + 3 paket tanpa tes |
 | Migrasi fresh | PASS — 33 migrasi, katalog 34, 5 sumber aktif, Jago 0 aktif |
 | Upgrade `032`→`033` | PASS — data lama utuh, 0 event retroaktif, FK bersih |
 | `TestOpenAPISpecIsWellFormed` | PASS |
