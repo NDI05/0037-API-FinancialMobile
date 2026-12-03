@@ -814,6 +814,45 @@ func (s *Store) CheckpointGmailSyncJob(ctx context.Context, ownerID, jobID, page
 	return err
 }
 
+// CompleteGmailDelta commits the final page counters, cursor and sync-request state together.
+// The request cutoff comes from the connection at the start of the run, so a newer request stays due.
+func (s *Store) CompleteGmailDelta(ctx context.Context, job GmailSyncJob, historyCursor string,
+	requestCutoff, now time.Time) error {
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	stamp := nowString(now)
+	result, err := tx.ExecContext(ctx, `UPDATE gmail_sync_jobs
+		SET state = 'COMPLETE', page_token_ciphertext = NULL, page_token_iv = NULL,
+			page_token_tag = NULL, page_token_key_version = NULL, seen_count = ?, imported_count = ?,
+			duplicate_count = ?, skipped_count = ?, pages_done = ?, last_error_code = NULL,
+			updated_at = ?, finished_at = ?
+		WHERE owner_id = ? AND id = ? AND kind = 'DELTA' AND state = 'RUNNING'`,
+		job.Seen, job.Imported, job.Duplicates, job.Skipped, job.PagesDone, stamp, stamp,
+		job.OwnerID, job.ID)
+	if err != nil {
+		return err
+	}
+	if affected, _ := result.RowsAffected(); affected != 1 {
+		return ErrGmailJobNotOpen
+	}
+	result, err = tx.ExecContext(ctx, `UPDATE gmail_connections
+		SET sync_state = 'idle', history_cursor = COALESCE(?, history_cursor),
+			last_error_code = NULL, last_sync_at = ?, last_success_at = ?, updated_at = ?,
+			sync_requested_at = CASE WHEN sync_requested_at <= ? THEN NULL ELSE sync_requested_at END
+		WHERE owner_id = ? AND state = 'ACTIVE'`,
+		nullableString(historyCursor), stamp, stamp, stamp, nullableTimeString(requestCutoff), job.OwnerID)
+	if err != nil {
+		return err
+	}
+	if affected, _ := result.RowsAffected(); affected != 1 {
+		return ErrGmailNotConnected
+	}
+	return tx.Commit()
+}
+
 // FinishGmailSyncJob closes a job; a failed job keeps its page token for retry.
 func (s *Store) FinishGmailSyncJob(ctx context.Context, ownerID, jobID, state, errorCode string,
 	now time.Time) error {

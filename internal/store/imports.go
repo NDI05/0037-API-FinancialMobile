@@ -15,6 +15,10 @@ import (
 	"github.com/pam/recap/backend-go/internal/retention"
 )
 
+// GmailIncrementalImportTemplateVersion identifies server jobs that import an event window or
+// late-arriving messages without scanning a complete month. Their counts remain auditable.
+const GmailIncrementalImportTemplateVersion = "gmail-multi-source-v1-incremental"
+
 type ImportJob struct {
 	ID              string
 	MonthID         string

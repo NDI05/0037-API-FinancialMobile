@@ -207,7 +207,8 @@ func TestBackfillFiltersOutsideMonthAndDedupes(t *testing.T) {
 	}
 
 	// A replayed month must not duplicate rows: same source refs come back as duplicates.
-	if _, err := f.Store.DB.Exec(`UPDATE gmail_sync_jobs SET state = 'CREATED', page_token_ciphertext = NULL,
+	if _, err := f.Store.DB.Exec(`UPDATE gmail_sync_jobs SET state = 'CREATED', seen_count = 0, imported_count = 0, duplicate_count = 0,
+		skipped_count = 0, pages_done = 0, page_token_ciphertext = NULL,
 		page_token_iv = NULL, page_token_tag = NULL, page_token_key_version = NULL
 		WHERE owner_id = ? AND month_id = '2026-11'`, f.Owner); err != nil {
 		t.Fatal(err)
@@ -403,8 +404,8 @@ func TestImportedPagesTriggerCategoryEnqueueOnce(t *testing.T) {
 	}
 
 	// Replay the same month: no new transaction, hence no new enqueue and no new drain.
-	if _, err := f.Store.DB.Exec(`UPDATE gmail_sync_jobs SET state = 'CREATED',
-		page_token_ciphertext = NULL, page_token_iv = NULL, page_token_tag = NULL,
+	if _, err := f.Store.DB.Exec(`UPDATE gmail_sync_jobs SET state = 'CREATED', seen_count = 0, imported_count = 0, duplicate_count = 0,
+		skipped_count = 0, pages_done = 0, page_token_ciphertext = NULL, page_token_iv = NULL, page_token_tag = NULL,
 		page_token_key_version = NULL
 		WHERE owner_id = ? AND month_id = '2026-11'`, f.Owner); err != nil {
 		t.Fatal(err)
@@ -939,8 +940,8 @@ func TestParsedEventTimeDecidesRetentionPeriodMembership(t *testing.T) {
 	}
 
 	// A replay of the same page keeps one row per source identity and does not re-import.
-	if _, err := f.Store.DB.Exec(`UPDATE gmail_sync_jobs SET state = 'CREATED',
-		page_token_ciphertext = NULL, page_token_iv = NULL, page_token_tag = NULL,
+	if _, err := f.Store.DB.Exec(`UPDATE gmail_sync_jobs SET state = 'CREATED', seen_count = 0, imported_count = 0, duplicate_count = 0,
+		skipped_count = 0, pages_done = 0, page_token_ciphertext = NULL, page_token_iv = NULL, page_token_tag = NULL,
 		page_token_key_version = NULL WHERE owner_id = ? AND month_id = '2026-11'`,
 		f.Owner); err != nil {
 		t.Fatal(err)

@@ -57,8 +57,8 @@ func (s *Service) runBackfill(ctx context.Context, connection store.GmailConnect
 	progress, err := s.importMonthPages(ctx, connection, accessToken, month, job.PageToken,
 		"backfill:"+job.ID, "", func(page pageProgress) error {
 			return s.Store.CheckpointGmailSyncJob(ctx, connection.OwnerID, job.ID, page.NextToken,
-				page.Seen, page.Imported, page.Duplicates, page.Skipped,
-				job.PagesDone+page.PagesDone, s.Now())
+				job.Seen+page.Seen, job.Imported+page.Imported, job.Duplicates+page.Duplicates,
+				job.Skipped+page.Skipped, job.PagesDone+page.PagesDone, s.Now())
 		})
 	if err != nil {
 		s.failJob(ctx, connection, job, err)
@@ -114,7 +114,8 @@ func (s *Service) runDelta(ctx context.Context, connection store.GmailConnection
 	if cursor == "" {
 		return s.recoverHistory(ctx, connection, accessToken, gate, job, "cursor_missing")
 	}
-	pageToken := job.PageToken
+	replay := strings.HasPrefix(job.PageToken, recoveryReplayPrefix)
+	pageToken := strings.TrimPrefix(job.PageToken, recoveryReplayPrefix)
 	latest := cursor
 	for pages := 0; pages < s.Settings.MaxPagesPerRun; pages++ {
 		page, listErr := s.Provider.History(ctx, accessToken, cursor, pageToken,
@@ -127,7 +128,7 @@ func (s *Service) runDelta(ctx context.Context, connection store.GmailConnection
 			return listErr
 		}
 		progress, err := s.importHistoryMessages(ctx, connection, accessToken, gate,
-			page.MessageIDs, true)
+			page.MessageIDs, !replay)
 		if err != nil {
 			s.failJob(ctx, connection, job, err)
 			return err
@@ -140,32 +141,30 @@ func (s *Service) runDelta(ctx context.Context, connection store.GmailConnection
 		if page.LatestHistoryID != "" {
 			latest = page.LatestHistoryID
 		}
-		if err := s.Store.CheckpointGmailSyncJob(ctx, connection.OwnerID, job.ID, pageToken,
-			job.Seen, job.Imported, job.Duplicates, job.Skipped,
-			job.PagesDone+pages+1, s.Now()); err != nil {
+		job.PagesDone++
+		if pageToken == "" {
+			return s.Store.CompleteGmailDelta(ctx, job, latest, connection.SyncRequestedAt, s.Now())
+		}
+		checkpoint := pageToken
+		if replay {
+			checkpoint = recoveryReplayPrefix + pageToken
+		}
+		if err := s.Store.CheckpointGmailSyncJob(ctx, connection.OwnerID, job.ID, checkpoint,
+			job.Seen, job.Imported, job.Duplicates, job.Skipped, job.PagesDone, s.Now()); err != nil {
 			return err
 		}
-		if pageToken == "" {
-			break
-		}
 	}
-	if pageToken != "" {
-		return nil
-	}
-	if err := s.Store.FinishGmailSyncJob(ctx, connection.OwnerID, job.ID, "COMPLETE", "", s.Now()); err != nil {
-		return err
-	}
-	// The job that a manual sync queued is done, so the pending marker must not outlive it.
-	if err := s.Store.ClearGmailSyncRequest(ctx, connection.OwnerID, s.Now(), s.Now()); err != nil {
-		s.Log.Warn("gmail_sync_request_clear_failed")
-	}
-	return s.Store.UpdateGmailSyncState(ctx, connection.OwnerID, "idle", latest, "", s.Now(), s.Now())
+	return nil
 }
 
 // recoveryTokenPrefix marks a delta job that is executing the cross-month recovery scan. The
 // sealed page token carries the current month, the pre-scan baseline historyId and the page token,
 // so a restart resumes exactly where the last acknowledged page ended.
-const recoveryTokenPrefix = "recover:v1:"
+const (
+	recoveryTokenPrefix  = "recover:v1:"
+	recoveryReplayPrefix = "recover-replay:v1:"
+	recoveryScanComplete = "scan-complete"
+)
 
 func encodeRecoveryState(month, baseline, pageToken string) string {
 	return recoveryTokenPrefix + month + ":" + baseline + ":" + pageToken
@@ -230,7 +229,9 @@ func (s *Service) recoverHistory(ctx context.Context, connection store.GmailConn
 	}
 	scanMonths := monthsBetween(rangeStart, now)
 	startIndex := 0
-	if resuming {
+	if resumeMonth == recoveryScanComplete {
+		startIndex = len(scanMonths)
+	} else if resuming {
 		for index, month := range scanMonths {
 			if month == resumeMonth {
 				startIndex = index
@@ -240,7 +241,7 @@ func (s *Service) recoverHistory(ctx context.Context, connection store.GmailConn
 	}
 	seen, imported, duplicates, skipped := job.Seen, job.Imported, job.Duplicates, job.Skipped
 	pagesDone := job.PagesDone
-	for _, month := range scanMonths[startIndex:] {
+	for index, month := range scanMonths[startIndex:] {
 		monthStart, monthEnd := monthWindow(month)
 		from := monthStart
 		if rangeStart.After(from) {
@@ -260,6 +261,10 @@ func (s *Service) recoverHistory(ctx context.Context, connection store.GmailConn
 				nextToken := page.NextToken
 				if !page.Done {
 					nextToken = encodeRecoveryState(month, baseline, page.NextToken)
+				} else if nextIndex := startIndex + index + 1; nextIndex < len(scanMonths) {
+					nextToken = encodeRecoveryState(scanMonths[nextIndex], baseline, "")
+				} else {
+					nextToken = encodeRecoveryState(recoveryScanComplete, baseline, "")
 				}
 				return s.Store.CheckpointGmailSyncJob(ctx, connection.OwnerID, job.ID, nextToken,
 					seen+page.Seen, imported+page.Imported, duplicates+page.Duplicates,
@@ -358,25 +363,17 @@ func (s *Service) replayDeltaAfterRecovery(ctx context.Context, connection store
 		if page.LatestHistoryID != "" {
 			latest = page.LatestHistoryID
 		}
-		if err := s.Store.CheckpointGmailSyncJob(ctx, connection.OwnerID, job.ID, pageToken,
-			job.Seen, job.Imported, job.Duplicates, job.Skipped,
-			job.PagesDone+pages+1, s.Now()); err != nil {
+		job.PagesDone++
+		if pageToken == "" {
+			return s.Store.CompleteGmailDelta(ctx, job, latest, connection.SyncRequestedAt, s.Now())
+		}
+		checkpoint := recoveryReplayPrefix + pageToken
+		if err := s.Store.CheckpointGmailSyncJob(ctx, connection.OwnerID, job.ID, checkpoint,
+			job.Seen, job.Imported, job.Duplicates, job.Skipped, job.PagesDone, s.Now()); err != nil {
 			return err
 		}
-		if pageToken == "" {
-			break
-		}
 	}
-	if pageToken != "" {
-		return nil
-	}
-	if err := s.Store.FinishGmailSyncJob(ctx, connection.OwnerID, job.ID, "COMPLETE", "", s.Now()); err != nil {
-		return err
-	}
-	if err := s.Store.ClearGmailSyncRequest(ctx, connection.OwnerID, s.Now(), s.Now()); err != nil {
-		s.Log.Warn("gmail_sync_request_clear_failed")
-	}
-	return s.Store.UpdateGmailSyncState(ctx, connection.OwnerID, "idle", latest, "", s.Now(), s.Now())
+	return nil
 }
 
 // failJob records a typed failure. A revoked grant becomes NEEDS_REAUTH (terminal until the owner
@@ -438,8 +435,12 @@ func (s *Service) importMonthPages(ctx context.Context, connection store.GmailCo
 		return pageProgress{Done: true}, nil
 	}
 	now := s.Now()
+	templateVersion := ImportJobTemplateVersion
+	if queryOverride != "" {
+		templateVersion = store.GmailIncrementalImportTemplateVersion
+	}
 	importJob, err := s.Store.CreateImportJob(ctx, connection.OwnerID, month,
-		ImportJobTemplateVersion, now)
+		templateVersion, now)
 	if err != nil {
 		return pageProgress{}, err
 	}
@@ -483,8 +484,7 @@ func (s *Service) importMonthPages(ctx context.Context, connection store.GmailCo
 				jobID := importJob.ID
 				batchKey := fmt.Sprintf("%s:p%d", prefix, pages)
 				if target != month {
-					jobID, err = s.extraImportJob(ctx, connection.OwnerID, target, extraJobs,
-						scanBanks, now)
+					jobID, err = s.extraImportJob(ctx, connection.OwnerID, target, extraJobs, now)
 					if err != nil {
 						s.finalizeMonthJob(ctx, connection.OwnerID, importJob.ID, progress, "PARTIAL", "import_failed")
 						return pageProgress{}, err
@@ -501,7 +501,7 @@ func (s *Service) importMonthPages(ctx context.Context, connection store.GmailCo
 				})
 				if importErr != nil {
 					s.finalizeMonthJob(ctx, connection.OwnerID, importJob.ID, progress, "FAILED", "import_failed")
-					return pageProgress{}, err
+					return pageProgress{}, importErr
 				}
 				progress.Seen += counts.Matched
 				progress.Imported += counts.Imported
@@ -515,11 +515,11 @@ func (s *Service) importMonthPages(ctx context.Context, connection store.GmailCo
 		}
 		progress.NextToken = list.NextPageToken
 		progress.PagesDone++
+		progress.Done = progress.NextToken == ""
 		if err := checkpoint(progress); err != nil {
 			return pageProgress{}, err
 		}
-		if progress.NextToken == "" {
-			progress.Done = true
+		if progress.Done {
 			break
 		}
 	}
@@ -608,15 +608,12 @@ func routePlacements(placements []candidatePlacement, scanningMonth string,
 // extraImportJob keeps one ad-hoc import job per routed month for the duration of a scan, so the
 // backfill state of the scanning month stays independent from the late-arrival imports.
 func (s *Service) extraImportJob(ctx context.Context, ownerID, month string,
-	cache map[string]string, bankIDs []string, now time.Time) (string, error) {
+	cache map[string]string, now time.Time) (string, error) {
 	if id, ok := cache[month]; ok {
 		return id, nil
 	}
-	job, err := s.Store.CreateImportJob(ctx, ownerID, month, ImportJobTemplateVersion, now)
+	job, err := s.Store.CreateImportJob(ctx, ownerID, month, store.GmailIncrementalImportTemplateVersion, now)
 	if err != nil {
-		return "", err
-	}
-	if err := s.Store.TrackImportJobBanks(ctx, ownerID, job.ID, bankIDs, now); err != nil {
 		return "", err
 	}
 	cache[month] = job.ID
@@ -735,14 +732,8 @@ func (s *Service) importHistoryMessages(ctx context.Context, connection store.Gm
 	for _, month := range months {
 		candidates := byMonth[month]
 		importJob, err := s.Store.CreateImportJob(ctx, connection.OwnerID, month,
-			ImportJobTemplateVersion, now)
+			store.GmailIncrementalImportTemplateVersion, now)
 		if err != nil {
-			return total, err
-		}
-		if err := s.Store.TrackImportJobBanks(ctx, connection.OwnerID, importJob.ID,
-			gate.bankIDs(), now); err != nil {
-			s.finalizeMonthJob(ctx, connection.OwnerID, importJob.ID, pageProgress{}, "FAILED",
-				"bank_scope_failed")
 			return total, err
 		}
 		seen := 0

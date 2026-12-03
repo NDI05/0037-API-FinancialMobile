@@ -757,7 +757,7 @@ func (s *Service) deltaDue(ctx context.Context, connection store.GmailConnection
 	if _, open, err := s.Store.OpenGmailDeltaJob(ctx, connection.OwnerID); err == nil && open {
 		return true
 	}
-	if connection.HistoryCursor == "" {
+	if connection.HistoryCursor == "" || !connection.SyncRequestedAt.IsZero() {
 		return true
 	}
 	lastRun := connection.LastAttemptAt

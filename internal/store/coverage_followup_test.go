@@ -61,6 +61,31 @@ func TestPerBankCoverageUsesJobBankOutcome(t *testing.T) {
 		t.Fatalf("bri coverage = %s, want EMPTY from its own job-bank row", briSummary.Coverage)
 	}
 
+	// DELTA and late-arrival jobs can add bank rows without having scanned the complete month.
+	incrementalAt := now.Add(time.Second)
+	incremental, err := s.CreateImportJob(ctx, account.OwnerID, month,
+		GmailIncrementalImportTemplateVersion, incrementalAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	candidates[0].Fingerprint = strings.Repeat("b", 32)
+	candidates[0].BankID = bri.BankID
+	if _, _, _, err := s.ImportBatch(ctx, account.OwnerID, incremental.ID, "delta-p0",
+		"delta-hash", 0, candidates, incrementalAt); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.FinalizeImportJob(ctx, account.OwnerID, incremental.ID, "COMPLETE", "", incrementalAt); err != nil {
+		t.Fatal(err)
+	}
+	briSummary, err = s.ComputeSummaryForBank(ctx, account.OwnerID, month, bri.BankID, incrementalAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if briSummary.Coverage != "PARTIAL" || briSummary.TransactionCount != 1 {
+		t.Fatalf("incremental import falsely changed BRI month coverage: %s count=%d",
+			briSummary.Coverage, briSummary.TransactionCount)
+	}
+
 	// A Bank Lain profile has no import source: its coverage stays manual, never email-complete.
 	custom, _, err := s.AddUserBank(ctx, account.OwnerID, BankSelection{CustomName: "Koperasi Contoh"})
 	if err != nil {

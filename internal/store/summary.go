@@ -179,9 +179,7 @@ func (s *Store) MonthRevision(ctx context.Context, ownerID, monthID string) (int
 // coverage reports the source coverage for one summary scope. The legacy all-banks scope keeps the
 // owner/month import state. A per-bank scope is bank-aware: a manual-only bank (no selected catalog
 // or no active import source) can never claim email completeness, so it reports PARTIAL when it has
-// rows and EMPTY otherwise. A bank with an active source uses the shared import-job state because
-// one multi-source scan may cover several banks; a completed scan is then meaningful for every
-// selected bank that has an active source.
+// rows and EMPTY otherwise. A bank with an active source uses its own full-month scan outcome.
 func (s *Store) coverage(ctx context.Context, ownerID, monthID, bankID string,
 	transactionCount int) (string, error) {
 	if bankID == "" {
@@ -216,15 +214,18 @@ func (s *Store) bankImportCoverage(ctx context.Context, ownerID, monthID, bankID
 	row := s.DB.QueryRowContext(ctx, `SELECT jb.state
 		FROM import_job_banks jb
 		JOIN import_jobs j ON j.owner_id = jb.owner_id AND j.id = jb.job_id
-		WHERE jb.owner_id = ? AND jb.bank_id = ? AND j.month_id = ?
+		WHERE jb.owner_id = ? AND jb.bank_id = ? AND j.month_id = ? AND j.template_version <> ?
 		ORDER BY j.started_at DESC, j.rowid DESC LIMIT 1`,
-		ownerID, bankID, monthID)
+		ownerID, bankID, monthID, GmailIncrementalImportTemplateVersion)
 	var state string
 	if err := row.Scan(&state); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return manualCoverage(transactionCount), nil
 		}
 		return "", err
+	}
+	if state == "EMPTY" && transactionCount > 0 {
+		return "PARTIAL", nil
 	}
 	return coverageFromState(state, transactionCount), nil
 }
