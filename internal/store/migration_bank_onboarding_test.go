@@ -24,10 +24,10 @@ func TestFreshDatabaseReachesOnboardingSchema(t *testing.T) {
 	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations`).Scan(&count); err != nil {
 		t.Fatal(err)
 	}
-	if count != 31 {
-		t.Fatalf("migration count = %d, want 31", count)
+	if count != 32 {
+		t.Fatalf("migration count = %d, want 32", count)
 	}
-	for version := 23; version <= 31; version++ {
+	for version := 23; version <= 32; version++ {
 		var exists int
 		if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations WHERE version = ?`,
 			version).Scan(&exists); err != nil || exists != 1 {
@@ -48,8 +48,8 @@ func TestFreshDatabaseReachesOnboardingSchema(t *testing.T) {
 		Scan(&sources); err != nil {
 		t.Fatal(err)
 	}
-	if sources != 6 {
-		t.Fatalf("active import sources = %d, want 6 (Mandiri QRIS/BI_FAST + BRI QRIS/TRANSFER/BI_FAST + Jago TRANSFER)",
+	if sources != 5 {
+		t.Fatalf("active import sources = %d, want 5 (Mandiri QRIS/BI_FAST + BRI QRIS/TRANSFER/BI_FAST; Jago held)",
 			sources)
 	}
 	var jagoDomains string
@@ -60,6 +60,7 @@ func TestFreshDatabaseReachesOnboardingSchema(t *testing.T) {
 	if strings.Contains(jagoDomains, ".example") || !strings.Contains(jagoDomains, "jago.com") {
 		t.Fatalf("jago seed domains = %s", jagoDomains)
 	}
+	assertJagoSourcesHeld(t, db)
 
 	for _, column := range []struct {
 		table, name string
@@ -223,8 +224,8 @@ func TestUpgradeFrom022PreservesLegacyDataAndLeavesBanksNull(t *testing.T) {
 	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations`).Scan(&count); err != nil {
 		t.Fatal(err)
 	}
-	if count != 31 {
-		t.Fatalf("upgraded migrations = %d, want 31", count)
+	if count != 32 {
+		t.Fatalf("upgraded migrations = %d, want 32", count)
 	}
 	var txCount int
 	var total int64
@@ -314,8 +315,8 @@ func TestUpgradeFrom022PreservesLegacyDataAndLeavesBanksNull(t *testing.T) {
 	if err := db2.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations`).Scan(&after); err != nil {
 		t.Fatal(err)
 	}
-	if after != 31 {
-		t.Fatalf("second boot migrations = %d, want 31", after)
+	if after != 32 {
+		t.Fatalf("second boot migrations = %d, want 32", after)
 	}
 }
 

@@ -1,0 +1,13 @@
+From: Jago Fixture <fixture@jago.com.example>
+To: fixture@example.invalid
+Subject: You have made a transfer
+Content-Type: text/html; charset="utf-8"
+Content-Transfer-Encoding: quoted-printable
+MIME-Version: 1.0
+
+<html><body><h1>Transaction Summary</h1><table><tr><td>From</td><td>Kantong=
+ Contoh</td></tr><tr><td>To</td><td>Penerima Contoh</td></tr><tr><td>Amount</=
+td><td>Rp75.000</td></tr><tr><td>Transaction Date</td><td>30 November 2026 1=
+6:47 WIB</td></tr></table><p>Need help? This email confirms that you have tra=
+nsferred some money to a recipient. Do not reply to this message.</p></body><=
+/html>

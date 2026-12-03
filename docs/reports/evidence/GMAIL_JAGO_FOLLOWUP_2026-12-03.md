@@ -138,6 +138,38 @@ tetap ditahan saat sumber TRANSFER aktif, arah kredit, audit nominal OI-25, kedu
 sumber aktif/nonaktif/pengirim palsu, replay message ID, dua message ID berbeda, dan bukti biaya tidak
 menjadi transaksi kedua.
 
+## Penutupan P0 review PM 3 Desember 2026
+
+PM menemukan dua regresi pada parser `fb511cd`: sampel MIME transfer asli menghasilkan
+`UNRESOLVED / status_unproven` karena frasa penyelesaian berada di kalimat pembuka, dan transfer
+dengan penerima `Rekening Sendiri` masih menjadi `PARSED / TRANSFER / DEBIT`.
+
+Perbaikan pada branch ini:
+
+- **Konteks templat, bukan pencarian bebas.** `jagoCompletionLinePattern` mencocokkan satu baris
+  hasil normalisasi yang diawali sapaan pendek opsional (misalnya `Hi Contoh,`), lalu frasa
+  penyelesaian persis, lalu klausa penerima dan/atau satu kalimat lanjutan yang dibatasi. Frasa
+  dalam prosa footer, setelah awalan arbitrer, atau di dalam token lain tidak cocok.
+- **Rekening sendiri dan VA ditolak dari konteks tervalidasi.** Penolakan memakai
+  `ownAccountPattern` / `virtualAccountPattern` bersama pada subjek, label penerima, dan baris
+  penyelesaian yang benar-benar cocok; footer yang menyebut istilah itu tidak mengubah hasil.
+- **Nominal ambigu ditahan.** Dua nilai `Amount` berbeda menghasilkan `amount_ambiguous`, bukan
+  pemilihan diam-diam.
+- **Fixture baru:** `jago-transfer-opening-sentence.eml`, `jago-transfer-own-account.eml`, dan
+  `jago-transfer-completion-footer.eml`, semuanya MIME/HTML sintetis dengan domain `.example`.
+- **Bukti parser sampai database:** fixture kalimat pembuka menghasilkan satu baris Jago TRANSFER
+  nominal 7.500.000 dengan waktu WIB; fixture rekening sendiri menghasilkan nol transaksi dan
+  `import_skipped.reason_code = own_account_transfer`; fixture footer menghasilkan nol transaksi
+  dengan `status_unproven`.
+
+Verifikasi ulang: `./scripts/go.sh test ./internal/gmail/... ./internal/store/... -count=1` PASS,
+`./scripts/go.sh build ./...` PASS, `./scripts/go.sh vet ./...` PASS, `gofmt -l` kosong, dan
+`git diff --check` PASS.
+
+Source Jago TRANSFER tetap **ditahan** untuk live oleh migrasi forward `032.sql`; QRIS juga tetap
+nonaktif. Reaktivasi memerlukan bukti mailbox live yang diotorisasi, verifikasi storage/replay, dan
+otorisasi pemilik. Lihat [`DATA_FOLLOWUP_2026-12-03.md`](DATA_FOLLOWUP_2026-12-03.md#jago-transfer-hold).
+
 ## Batas yang belum terbukti
 
 - Pembacaan Gmail nyata, OAuth produksi, dan sampel mailbox asli belum dijalankan di branch ini;

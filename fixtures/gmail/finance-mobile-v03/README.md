@@ -1,6 +1,6 @@
 # Sampel email untuk impor Finance Mobile
 
-Enam lampiran asli berhasil dibaca sebagai email MIME dengan isi HTML. Folder ini juga memuat enam fixture audit Jago lanjutan tertanggal 3 Desember 2026. Berkas di folder ini merekonstruksi struktur inti templat menggunakan nilai sintetis. Gunakan untuk uji parser dan bentuk payload. Domain pengirim sintetis berakhiran `.example` dan seharusnya lolos hanya melalui konfigurasi uji. Bukti pengirim, autentikasi email, dan verifikasi Gmail perlu diuji terpisah pada lingkungan uji yang diotorisasi.
+Enam lampiran asli berhasil dibaca sebagai email MIME dengan isi HTML. Folder ini juga memuat sembilan fixture audit Jago lanjutan tertanggal 3 Desember 2026. Berkas di folder ini merekonstruksi struktur inti templat menggunakan nilai sintetis. Gunakan untuk uji parser dan bentuk payload. Domain pengirim sintetis berakhiran `.example` dan seharusnya lolos hanya melalui konfigurasi uji. Bukti pengirim, autentikasi email, dan verifikasi Gmail perlu diuji terpisah pada lingkungan uji yang diotorisasi.
 
 | Fixture | Bank sumber dan jenis | Penanda yang ditemukan pada email sumber |
 |---|---|---|
@@ -16,6 +16,9 @@ Enam lampiran asli berhasil dibaca sebagai email MIME dengan isi HTML. Folder in
 | `jago-transfer-outgoing-candidate.eml` | Jago, transfer keluar selesai | Narasi penyelesaian transfer keluar yang eksplisit, dengan From/To/Amount/Transaction Date WIB dan tanpa referensi tercetak. Kandidat `PARSED` metode TRANSFER. |
 | `jago-transfer-failed.eml` | Jago, transfer gagal | Kontrol negatif templat transfer gagal. Ditolak `failed_status` meskipun memuat kata transfer. |
 | `jago-top-up-excluded.eml` | Jago, top-up | Kontrol negatif top-up yang memakai ringkasan transaksi. Ditolak `top_up_not_eligible`. |
+| `jago-transfer-opening-sentence.eml` | Jago, transfer keluar selesai dengan kalimat pembuka | Frasa penyelesaian berada dalam satu baris `<h1>` bersama sapaan dan lanjutan, diikuti tabel From/To/Amount/Transaction Date. `PARSED` metode `TRANSFER`, arah `DEBIT`, nominal `Rp75.000`. |
+| `jago-transfer-own-account.eml` | Jago, transfer ke rekening sendiri | Bentuk yang sama dengan penerima `Rekening Sendiri`. Ditahan `own_account_transfer`; tidak pernah menjadi debit. |
+| `jago-transfer-completion-footer.eml` | Jago, frasa penyelesaian hanya di footer | Ringkasan transaksi dengan frasa penyelesaian di dalam prosa footer, bukan baris pembuka. Ditahan `status_unproven`; membuktikan pencocokan tidak boleh berupa pencarian bebas di seluruh isi. |
 
 Mandiri QRIS menggunakan sampel penerimaan sebelumnya bila tersedia. Keenam lampiran ini hanya menambahkan contoh Mandiri BI-FAST. OI-25 tetap berlaku untuk perlakuan biaya terpisah. Parser perlu membedakan pokok, biaya, dan total tanpa menjumlahkan ulang biaya atau mencatat biaya sebagai transaksi tambahan tanpa keputusan produk.
 

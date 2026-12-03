@@ -1,0 +1,12 @@
+From: Jago Fixture <fixture@jago.com.example>
+To: fixture@example.invalid
+Subject: You have made a transfer
+Content-Type: text/html; charset="utf-8"
+Content-Transfer-Encoding: quoted-printable
+MIME-Version: 1.0
+
+<html><body><h1>Hi Contoh, you have transferred some money to Penerima Cont=
+oh. Here are the details:</h1><table><tr><td>From</td><td>Kantong Contoh</t=
+d></tr><tr><td>To</td><td>Penerima Contoh</td></tr><tr><td>Amount</td><td>Rp=
+75.000</td></tr><tr><td>Transaction Date</td><td>30 November 2026 16:47 WIB<=
+/td></tr></table></body></html>

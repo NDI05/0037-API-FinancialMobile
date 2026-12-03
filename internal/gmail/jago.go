@@ -1,6 +1,7 @@
 package gmail
 
 import (
+	"regexp"
 	"strings"
 
 	"github.com/pam/recap/backend-go/internal/store"
@@ -38,6 +39,21 @@ const (
 	jagoTransferIncoming   = "you have received some money"
 )
 
+// jagoCompletionLinePattern is the template-scoped success matcher for the audited transfer
+// completion sentence. It anchors at the start of one normalized line and accepts only:
+//   - an optional short greeting that ends with a comma (for example "Hi Contoh,"),
+//   - the exact completion phrase at a token boundary,
+//   - an optional recipient clause ("to ..."),
+//   - an optional sentence end plus one bounded trailing detail ("Here are the details:").
+//
+// Arbitrary prose before the phrase, a footer sentence, and a phrase embedded in a longer token
+// never match. The line is already sanitized and whitespace-collapsed by NormalizeLines.
+var jagoCompletionLinePattern = regexp.MustCompile(`(?i)^` +
+	`(?:(?:hi|halo|hai|hello|dear)\b[^,!?]{0,64},\s*)?` +
+	regexp.QuoteMeta(jagoTransferComplete) +
+	`(?:\s+to\s+[^.!?]{1,120})?` +
+	`(?:[.!?](?:\s+[^.!?]{1,120}[.!?]?)?)?$`)
+
 func ParseJagoNotification(decoded DecodedMessage) ParsedNotification {
 	lines := NormalizeLines(decoded.Subject + "\n" + decoded.Text)
 	haystack := strings.ToLower(decoded.Subject + "\n" + decoded.Text)
@@ -72,18 +88,21 @@ func ParseJagoNotification(decoded DecodedMessage) ParsedNotification {
 		result.Reason = ReasonCreditNotEligible
 		parseJagoFields(&result, lines)
 		return result
-	case strings.HasPrefix(subject, jagoTransferSubject) &&
-		jagoTemplateLine(lines, jagoTransferComplete):
-		return parseJagoTransferCompletion(result, lines)
-	case strings.HasPrefix(subject, jagoTransferSubject) &&
-		jagoTemplateLine(lines, jagoTransactionSummary):
-		// The older transfer summary prints From/To/Amount/Date but no completion narrative and no
-		// status field. The word "transfer" alone is not success.
-		result.MethodCode = store.MethodTransfer
-		result.Reason = ReasonStatusUnproven
-		if fieldReason := parseJagoFields(&result, lines); fieldReason == ReasonFeeTotalMismatch {
-			result.Reason = fieldReason
+	case strings.HasPrefix(subject, jagoTransferSubject):
+		if completionLine, ok := jagoCompletionLine(lines); ok {
+			return parseJagoTransferCompletion(result, lines, subject, completionLine)
 		}
+		if jagoTemplateLine(lines, jagoTransactionSummary) {
+			// The older transfer summary prints From/To/Amount/Date but no completion narrative and
+			// no status field. The word "transfer" alone is not success.
+			result.MethodCode = store.MethodTransfer
+			result.Reason = ReasonStatusUnproven
+			if fieldReason := parseJagoFields(&result, lines); fieldReason == ReasonFeeTotalMismatch {
+				result.Reason = fieldReason
+			}
+			return result
+		}
+		result.Reason = ReasonUnsupportedTemplate
 		return result
 	default:
 		result.Reason = ReasonUnsupportedTemplate
@@ -113,10 +132,23 @@ func parseJagoPaymentSummary(result ParsedNotification, lines []string, haystack
 // parseJagoTransferCompletion turns the audited completion narrative into a debit. The narrative is
 // the only success marker this parser accepts for Jago transfers; the table fields still have to be
 // complete and internally consistent.
-func parseJagoTransferCompletion(result ParsedNotification, lines []string) ParsedNotification {
+//
+// Own-account and virtual-account destinations are rejected from the validated context only: the
+// subject, the parsed recipient label, and the completion line that actually matched. A footer that
+// happens to mention "rekening sendiri" or "virtual account" is not evidence about this transfer.
+func parseJagoTransferCompletion(result ParsedNotification, lines []string,
+	subject, completionLine string) ParsedNotification {
 	result.MethodCode = store.MethodTransfer
 	fieldReason := parseJagoFields(&result, lines)
 	switch {
+	case ownAccountPattern.MatchString(subject) ||
+		ownAccountPattern.MatchString(result.MerchantLabel) ||
+		ownAccountPattern.MatchString(completionLine):
+		result.Reason = ReasonOwnAccountTransfer
+	case virtualAccountPattern.MatchString(subject) ||
+		virtualAccountPattern.MatchString(result.MerchantLabel) ||
+		virtualAccountPattern.MatchString(completionLine):
+		result.Reason = ReasonVANotEligible
 	case fieldReason != "":
 		result.Reason = fieldReason
 	case result.AmountMinor <= 0:
@@ -140,15 +172,28 @@ func parseJagoTransferCompletion(result ParsedNotification, lines []string) Pars
 // not need them to stay held.
 func parseJagoFields(result *ParsedNotification, lines []string) string {
 	reason := ""
-	if amountText, ok := jagoTableValue(lines, "amount"); ok {
-		if amount, ok := parsePrintedAmount(amountText); ok {
-			result.AmountMinor = amount
-			fee, total, amountReason := auditAmounts(lines, amount)
-			if amountReason != "" {
-				reason = amountReason
-			} else {
-				result.FeeMinor, result.TotalMinor = fee, total
-			}
+	amounts := make([]int64, 0, 2)
+	seenAmounts := map[int64]bool{}
+	for _, amountText := range jagoTableValues(lines, "amount") {
+		amount, ok := parsePrintedAmount(amountText)
+		if !ok || seenAmounts[amount] {
+			continue
+		}
+		seenAmounts[amount] = true
+		amounts = append(amounts, amount)
+	}
+	switch {
+	case len(amounts) > 1:
+		// Two different printed principals cannot be reconciled; picking one would invent the
+		// movement's value.
+		reason = ReasonAmountAmbiguous
+	case len(amounts) == 1:
+		result.AmountMinor = amounts[0]
+		fee, total, amountReason := auditAmounts(lines, result.AmountMinor)
+		if amountReason != "" {
+			reason = amountReason
+		} else {
+			result.FeeMinor, result.TotalMinor = fee, total
 		}
 	}
 	if dateText, ok := jagoTableValue(lines, "transaction date", "date"); ok {
@@ -177,9 +222,33 @@ func jagoTemplateLine(lines []string, marker string) bool {
 	return false
 }
 
+// jagoCompletionLine returns the normalized line that carries the audited completion sentence.
+// Matching one anchored line (not the whole body) is what keeps a footer mention from proving
+// success.
+func jagoCompletionLine(lines []string) (string, bool) {
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if jagoCompletionLinePattern.MatchString(trimmed) {
+			return trimmed, true
+		}
+	}
+	return "", false
+}
+
 // jagoTableValue is the Jago-local label reader. It requires a label boundary so the short "To"
 // label cannot match "Total ..." and the merchant/recipient value is never taken from a total line.
 func jagoTableValue(lines []string, labels ...string) (string, bool) {
+	values := jagoTableValues(lines, labels...)
+	if len(values) == 0 {
+		return "", false
+	}
+	return values[0], true
+}
+
+// jagoTableValues returns every value for the labels. It exists so duplicate fields can be audited
+// for ambiguity; callers that need one value use jagoTableValue, which keeps the first.
+func jagoTableValues(lines []string, labels ...string) []string {
+	values := make([]string, 0, 1)
 	for _, line := range lines {
 		trimmed := strings.TrimSpace(line)
 		lower := strings.ToLower(trimmed)
@@ -193,9 +262,9 @@ func jagoTableValue(lines []string, labels ...string) (string, bool) {
 			}
 			value := strings.TrimLeft(rest, " :-\t")
 			if value != "" {
-				return value, true
+				values = append(values, value)
 			}
 		}
 	}
-	return "", false
+	return values
 }

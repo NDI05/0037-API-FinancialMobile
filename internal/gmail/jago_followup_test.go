@@ -4,6 +4,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/pam/recap/backend-go/internal/store"
 )
 
 // syntheticJagoMessage builds a plain-text Jago notification for parser-level tests. The sender
@@ -29,6 +31,7 @@ func TestJagoVariantsRequireExactTemplateContext(t *testing.T) {
 		subject string
 		body    string
 		reason  string
+		method  string
 	}{
 		{
 			name:    "bare payment keyword",
@@ -63,6 +66,14 @@ func TestJagoVariantsRequireExactTemplateContext(t *testing.T) {
 			body:    "Transaction Summary\nAmount Rp75.000\nTransaction Date 30 November 2026 16:47 WIB",
 			reason:  ReasonTopUpNotEligible,
 		},
+		{
+			name:    "generic transfer summary",
+			subject: "You have made a transfer",
+			body: "Transaction Summary\nFrom Kantong Contoh\nTo Penerima Contoh\n" +
+				"Amount Rp75.000\nTransaction Date 30 November 2026 16:47 WIB",
+			reason: ReasonStatusUnproven,
+			method: store.MethodTransfer,
+		},
 	}
 	for _, test := range cases {
 		t.Run(test.name, func(t *testing.T) {
@@ -71,8 +82,8 @@ func TestJagoVariantsRequireExactTemplateContext(t *testing.T) {
 				t.Fatalf("status/reason = %s/%s, want UNRESOLVED/%s",
 					parsed.Status, parsed.Reason, test.reason)
 			}
-			if parsed.MethodCode != "" {
-				t.Fatalf("unexpected method inference: %q", parsed.MethodCode)
+			if parsed.MethodCode != test.method {
+				t.Fatalf("method = %q, want %q", parsed.MethodCode, test.method)
 			}
 		})
 	}
@@ -239,6 +250,182 @@ func TestJagoTransferRequiresRecipientField(t *testing.T) {
 	}
 	if parsed.MerchantLabel != "" {
 		t.Fatalf("merchant = %q, want empty", parsed.MerchantLabel)
+	}
+}
+
+// TestJagoCompletionMatcherAnchorsToTemplateLine pins the matcher contract: one normalized line,
+// optional short greeting with a comma, the exact phrase, then a bounded recipient clause and/or
+// one trailing sentence. It is not a body-wide substring search.
+func TestJagoCompletionMatcherAnchorsToTemplateLine(t *testing.T) {
+	cases := []struct {
+		name string
+		line string
+		want bool
+	}{
+		{"standalone line", jagoTransferComplete, true},
+		{
+			"greeting opening sentence",
+			"Hi Contoh, you have transferred some money to Penerima Contoh. Here are the details:",
+			true,
+		},
+		{"halo greeting", "Halo Budi, you have transferred some money.", true},
+		{"bare greeting", "Halo, you have transferred some money.", true},
+		{
+			"recipient clause without punctuation",
+			"Hi Contoh, you have transferred some money to Penerima Contoh",
+			true,
+		},
+		{
+			"greeting without comma",
+			"Hi Contoh you have transferred some money to Penerima Contoh.",
+			false,
+		},
+		{
+			"overlong introduction",
+			"Hi " + strings.Repeat("Contoh ", 12) + ", you have transferred some money.",
+			false,
+		},
+		{
+			"arbitrary prose prefix",
+			"This email confirms that you have transferred some money.",
+			false,
+		},
+		{
+			"footer sentence",
+			"Need help? This email confirms that you have transferred some money to a recipient.",
+			false,
+		},
+		{"phrase embedded in a token", "you have transferred some moneybag", false},
+		{
+			"unbounded trailing detail",
+			"Hi Contoh, you have transferred some money. " + strings.Repeat("detail ", 30),
+			false,
+		},
+	}
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			if got := jagoCompletionLinePattern.MatchString(test.line); got != test.want {
+				t.Fatalf("match(%q) = %v, want %v", test.line, got, test.want)
+			}
+		})
+	}
+}
+
+func TestJagoOpeningSentenceCompletionParses(t *testing.T) {
+	body := "Hi Contoh, " + jagoTransferComplete + " to Penerima Contoh. " +
+		"Here are the details:\nFrom Kantong Contoh\nTo Penerima Contoh\n" +
+		"Amount Rp75.000\nTransaction Date 30 November 2026 16:47 WIB"
+	parsed := ParseJagoNotification(syntheticJagoMessage(t, "You have made a transfer", body))
+	if parsed.Status != "PARSED" || parsed.Reason != "" {
+		t.Fatalf("status/reason = %s/%s, want PARSED", parsed.Status, parsed.Reason)
+	}
+	if parsed.MethodCode != store.MethodTransfer || parsed.Direction != "DEBIT" {
+		t.Fatalf("method/direction = %q/%q", parsed.MethodCode, parsed.Direction)
+	}
+	if parsed.AmountMinor != 7_500_000 || parsed.MerchantLabel != "Penerima Contoh" {
+		t.Fatalf("amount/merchant = %d/%q", parsed.AmountMinor, parsed.MerchantLabel)
+	}
+	if want := time.Date(2026, 11, 30, 16, 47, 0, 0, jakarta); !parsed.EventAt.Equal(want) {
+		t.Fatalf("eventAt = %s, want %s", parsed.EventAt, want)
+	}
+}
+
+func TestJagoCompletionInFooterStaysHeld(t *testing.T) {
+	body := "Transaction Summary\nFrom Kantong Contoh\nTo Penerima Contoh\n" +
+		"Amount Rp75.000\nTransaction Date 30 November 2026 16:47 WIB\n" +
+		"Need help? This email confirms that you have transferred some money to a recipient. " +
+		"Do not reply to this message."
+	parsed := ParseJagoNotification(syntheticJagoMessage(t, "You have made a transfer", body))
+	if parsed.Status != "UNRESOLVED" || parsed.Reason != ReasonStatusUnproven {
+		t.Fatalf("status/reason = %s/%s, want UNRESOLVED/%s",
+			parsed.Status, parsed.Reason, ReasonStatusUnproven)
+	}
+	if parsed.MethodCode != store.MethodTransfer {
+		t.Fatalf("method = %q, want %q", parsed.MethodCode, store.MethodTransfer)
+	}
+	if parsed.AmountMinor != 7_500_000 || parsed.MerchantLabel != "Penerima Contoh" {
+		t.Fatalf("amount/merchant = %d/%q", parsed.AmountMinor, parsed.MerchantLabel)
+	}
+}
+
+func TestJagoOwnAccountTransferRejected(t *testing.T) {
+	cases := []struct {
+		name           string
+		completionLine string
+		recipient      string
+		footer         string
+		wantStatus     string
+		wantReason     string
+	}{
+		{
+			name:           "completion line names own account",
+			completionLine: "Hi Contoh, you have transferred some money to Rekening Sendiri. Here are the details:",
+			recipient:      "Rekening Sendiri",
+			wantStatus:     "UNRESOLVED",
+			wantReason:     ReasonOwnAccountTransfer,
+		},
+		{
+			name:           "recipient label names own account",
+			completionLine: "Hi Contoh, you have transferred some money to Penerima Contoh. Here are the details:",
+			recipient:      "Rekening Sendiri",
+			wantStatus:     "UNRESOLVED",
+			wantReason:     ReasonOwnAccountTransfer,
+		},
+		{
+			name:           "footer mention is not evidence",
+			completionLine: "Hi Contoh, you have transferred some money to Penerima Contoh. Here are the details:",
+			recipient:      "Penerima Contoh",
+			footer:         "This message is not about a transfer ke rekening sendiri.",
+			wantStatus:     "PARSED",
+		},
+	}
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			body := test.completionLine + "\nFrom Kantong Contoh\nTo " + test.recipient + "\n" +
+				"Amount Rp75.000\nTransaction Date 30 November 2026 16:47 WIB"
+			if test.footer != "" {
+				body += "\n" + test.footer
+			}
+			parsed := ParseJagoNotification(syntheticJagoMessage(t, "You have made a transfer", body))
+			if parsed.Status != test.wantStatus || parsed.Reason != test.wantReason {
+				t.Fatalf("status/reason = %s/%s, want %s/%s",
+					parsed.Status, parsed.Reason, test.wantStatus, test.wantReason)
+			}
+			if parsed.MethodCode != store.MethodTransfer {
+				t.Fatalf("method = %q, want %q", parsed.MethodCode, store.MethodTransfer)
+			}
+		})
+	}
+}
+
+func TestJagoVirtualAccountTransferRejected(t *testing.T) {
+	body := "Hi Contoh, you have transferred some money to Virtual Account 1234567890. " +
+		"Here are the details:\nFrom Kantong Contoh\nTo Virtual Account 1234567890\n" +
+		"Amount Rp75.000\nTransaction Date 30 November 2026 16:47 WIB"
+	parsed := ParseJagoNotification(syntheticJagoMessage(t, "You have made a transfer", body))
+	if parsed.Status != "UNRESOLVED" || parsed.Reason != ReasonVANotEligible {
+		t.Fatalf("status/reason = %s/%s, want UNRESOLVED/%s",
+			parsed.Status, parsed.Reason, ReasonVANotEligible)
+	}
+	if parsed.MethodCode != store.MethodTransfer {
+		t.Fatalf("method = %q, want %q", parsed.MethodCode, store.MethodTransfer)
+	}
+}
+
+func TestJagoAmbiguousAmountStaysHeld(t *testing.T) {
+	body := "Hi Contoh, " + jagoTransferComplete + " to Penerima Contoh. Here are the details:\n" +
+		"From Kantong Contoh\nTo Penerima Contoh\nAmount Rp75.000\nAmount Rp80.000\n" +
+		"Transaction Date 30 November 2026 16:47 WIB"
+	parsed := ParseJagoNotification(syntheticJagoMessage(t, "You have made a transfer", body))
+	if parsed.Status != "UNRESOLVED" || parsed.Reason != ReasonAmountAmbiguous {
+		t.Fatalf("status/reason = %s/%s, want UNRESOLVED/%s",
+			parsed.Status, parsed.Reason, ReasonAmountAmbiguous)
+	}
+	if parsed.AmountMinor != 0 {
+		t.Fatalf("ambiguous amount was invented: %d", parsed.AmountMinor)
+	}
+	if parsed.MethodCode != store.MethodTransfer {
+		t.Fatalf("method = %q, want %q", parsed.MethodCode, store.MethodTransfer)
 	}
 }
 

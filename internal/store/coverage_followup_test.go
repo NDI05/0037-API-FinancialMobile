@@ -107,36 +107,10 @@ func TestPerBankCoverageUsesJobBankOutcome(t *testing.T) {
 	}
 }
 
-// Migration 031 activates only the audited Jago transfer variant; QRIS remains held.
-func TestJagoActivationIsTransferOnly(t *testing.T) {
-	s, ctx := newSSOStore(t)
-	rows, err := s.DB.QueryContext(ctx, `SELECT id, active, COALESCE(evidence_ref, '')
-		FROM bank_import_sources WHERE catalog_id = 'bank_jago' ORDER BY id`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer rows.Close()
-	active := map[string]bool{}
-	evidence := map[string]string{}
-	for rows.Next() {
-		var id, ref string
-		var on int
-		if err := rows.Scan(&id, &on, &ref); err != nil {
-			t.Fatal(err)
-		}
-		active[id] = on == 1
-		evidence[id] = ref
-	}
-	if err := rows.Err(); err != nil {
-		t.Fatal(err)
-	}
-	if !active["src_jago_transfer"] {
-		t.Fatal("jago TRANSFER was not activated")
-	}
-	if active["src_jago_qris"] {
-		t.Fatal("jago QRIS must stay inactive until a positive marker is proven")
-	}
-	if !strings.Contains(evidence["src_jago_transfer"], "GMAIL_JAGO_FOLLOWUP") {
-		t.Fatalf("transfer evidence ref = %q", evidence["src_jago_transfer"])
-	}
+// Migration 032 holds both Jago sources after 031 briefly activated TRANSFER. A fresh install must
+// never advertise Jago as import-capable until live OAuth/mailbox proof and owner authorization
+// exist; QRIS stays held for the separate unproven-status reason.
+func TestJagoSourcesAreHeldAfterMigration032(t *testing.T) {
+	s, _ := newSSOStore(t)
+	assertJagoSourcesHeld(t, s.DB)
 }

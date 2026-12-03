@@ -107,6 +107,7 @@ Gate runtime, UAT Google/Gmail/Azure, migrasi/deletion data, penerimaan fitur v0
 | Cache dan coverage | Dependency hash menerima scope bank dan tidak lagi memuat budget; coverage bank manual-only `PARTIAL`/`EMPTY`; bank dengan source aktif memakai import-job bersama. | PASS test store. |
 | FCM dan issuer | Delivery durable, FCM HTTP v1, retry berbatas, pembatalan token permanen, teks hanya jumlah transaksi; `.env.example` `JWT_ISSUER=pam-api`. | PASS fake/`httptest`; live provider NOT RUN. |
 | Android | Daftar onboarding, gate `needsOnboarding`, token swap pada refresh family, `bankId`/`methodCode`, ringkasan/analisis per bank, entry manual wajib bank untuk sesi server. | PASS compile + 650/650 debug unit; device UAT NOT RUN. |
-| Batas | Backend `5c15b3f` di `feat/finance-mobile-v03`; Android `3a02e61` di `main`; remote ref diverifikasi. | Merge/deploy/migrasi produksi NOT RUN. |
+| Penutupan data | Migrasi forward `032` menahan Jago TRANSFER dan QRIS; fresh/upgrade berakhir 32 migrasi, 5 source aktif, FK bersih, boot kedua no-op; audit OI-25 live NOT RUN dengan re-run sintetis 2 kandidat/3 dikecualikan; konfigurasi minimum FCM/Turso/Azure terdokumentasi. | PASS lokal; data nyata, staging, dan deploy NOT RUN. |
+| Batas | Backend `fb511cd` plus lane penutupan data di `feat/finance-mobile-v03`; Android `3a02e61` di `main`; remote ref diverifikasi. | Merge/deploy/migrasi produksi NOT RUN. |
 
 Bukti: [`FOLLOWUP_V03_2026-12-03.md`](../evidence/FOLLOWUP_V03_2026-12-03.md).

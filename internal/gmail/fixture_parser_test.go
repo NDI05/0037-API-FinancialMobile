@@ -165,6 +165,42 @@ func TestV03FixtureParsers(t *testing.T) {
 			direction: "DEBIT",
 		},
 		{
+			// The audited opening sentence embeds the completion phrase after a greeting and before
+			// a recipient clause plus continuation; it is one HTML <h1> line after htmlToText.
+			name:      "jago-transfer-opening-sentence.eml",
+			parse:     ParseJagoNotification,
+			status:    "PARSED",
+			method:    store.MethodTransfer,
+			amount:    7_500_000,
+			eventAt:   time.Date(2026, 11, 30, 16, 47, 0, 0, jakarta),
+			merchant:  "Penerima Contoh",
+			direction: "DEBIT",
+		},
+		{
+			// A validated completion line naming the owner's own account is never a debit.
+			name:      "jago-transfer-own-account.eml",
+			parse:     ParseJagoNotification,
+			status:    "UNRESOLVED",
+			reason:    ReasonOwnAccountTransfer,
+			method:    store.MethodTransfer,
+			amount:    7_500_000,
+			eventAt:   time.Date(2026, 11, 30, 16, 47, 0, 0, jakarta),
+			merchant:  "Rekening Sendiri",
+			direction: "DEBIT",
+		},
+		{
+			// The completion phrase appears only inside footer prose, so the summary stays held.
+			name:      "jago-transfer-completion-footer.eml",
+			parse:     ParseJagoNotification,
+			status:    "UNRESOLVED",
+			reason:    ReasonStatusUnproven,
+			method:    store.MethodTransfer,
+			amount:    7_500_000,
+			eventAt:   time.Date(2026, 11, 30, 16, 47, 0, 0, jakarta),
+			merchant:  "Penerima Contoh",
+			direction: "DEBIT",
+		},
+		{
 			name:      "jago-transfer-failed.eml",
 			parse:     ParseJagoNotification,
 			status:    "UNRESOLVED",
