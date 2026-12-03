@@ -217,8 +217,25 @@ Bukti: [`LIVE_CLOSURE_2026-12-03.md`](../evidence/LIVE_CLOSURE_2026-12-03.md),
 [`LIVE_FCM_2026-12-03.md`](../evidence/LIVE_FCM_2026-12-03.md), dan
 [`LIVE_QA_BASELINE_2026-12-03.md`](../evidence/LIVE_QA_BASELINE_2026-12-03.md).
 
-## Aktivasi Jago — 4 Desember 2026 WIB
+## Aktivasi Jago dan FCM AC11 — 4 Desember 2026 WIB
 
-- Pemilik menyetujui Transfer dan cakupan awal QRIS tip nol. Migrasi `034` mengaktifkan dua sumber dengan templat yang telah diverifikasi. QRIS bertip menunggu bukti total debit.
-- Kandidat harus diverifikasi pada database baru dan upgrade dari `033`. Sebelum rilis, verifikasi juga cakupan historis Jago pada akun yang sudah menyelesaikan backfill sebelum aktivasi.
-- Uji email DELTA baru, notifikasi Android sesuai AC11, dan pencocokan OpenAPI dari versi deploy tetap menjadi syarat lampiran SRS final.
+| Area | Hasil | Status |
+| --- | --- | --- |
+| Migrasi | `034` mengaktifkan Jago QRIS/TRANSFER; `035` memberi scope bank pada job BACKFILL. Fresh 35 migrasi; upgrade `034`→`035` mempertahankan job legacy dan menolak duplikat. | PASS |
+| Rescan akun lama | Salinan schema 33→35 memindai Jago per bank/bulan tanpa menyentuh cursor DELTA atau coverage Mandiri/BRI; restart tidak membuat job kedua. | PASS |
+| Jago QRIS | 8 baris Desember 2026 = 129.550.000 minor; job bank 18/8/0/10 `COMPLETE`; private matching 8/8. | PASS teknis / BLOCKED tip |
+| Jago TRANSFER | 16 baris November 2026 = 930.511.900 minor; job bank 87/16/0/71 `COMPLETE`; private matching 16/16. | PASS |
+| Pengecualian Jago | 34 tes top-level, 93 PASS, 0 FAIL, 1 SKIP (sampel privat tidak diset). | PASS |
+| DELTA | Siklus kosong `0/0/0/0` `COMPLETE`; tidak ada email bank asli baru. | PASS siklus kosong / BLOCKED live |
+| FCM AC11 | Foreground/background/closed menampilkan teks generik; force-stop tidak tampil (delivery `SENT`); multi = satu notifikasi jumlah; opt-out dan izin ditolak tidak menampilkan; replay/restart/klaim paralel PASS. | PASS |
+| Tap FR-106 | SystemUI meluncurkan `com.pam.recap.action.OPEN_TRANSACTIONS`; action yang sama membuka layar Transaksi setelah sesi valid. | PASS dengan catatan |
+| Build/QA | `gofmt`, `build`, `vet`, `test ./... -count=1`, migrasi, OpenAPI, dan smoke 4 endpoint 200 PASS pada `73fcea3`. | PASS |
+| Push/CI | Branch fitur belum di-push saat laporan ditulis; `ci.yml` berjalan pada `feat/**`. | PENDING |
+| Merge/deploy | `main`/host UAT masih `24d22ec`; migrasi `034`/`035` belum diterapkan di host. | Menunggu otorisasi |
+
+Bukti: [`LIVE_JAGO_ACTIVATION_2026-12-04.md`](../evidence/LIVE_JAGO_ACTIVATION_2026-12-04.md),
+[`LIVE_FCM_AC11_2026-12-04.md`](../evidence/LIVE_FCM_AC11_2026-12-04.md), dan
+[`QA_RELEASE_READINESS_2026-12-04.md`](../evidence/QA_RELEASE_READINESS_2026-12-04.md).
+
+Sisa gate rilis: satu email bank asli untuk membuktikan DELTA live, bukti total debit QRIS
+bertip, hasil CI setelah push, dan otorisasi merge/deploy ke `main`/`deploy-host`.
