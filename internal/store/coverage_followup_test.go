@@ -38,7 +38,7 @@ func TestPerBankCoverageUsesJobBankOutcome(t *testing.T) {
 		MethodCode: MethodQRIS, ParserVersion: "gmail-livin-v3", Description: "synthetic coverage row",
 	}}
 	if _, _, _, err := s.ImportBatch(ctx, account.OwnerID, job.ID, "coverage-p0",
-		"coverage-hash", 0, candidates, now); err != nil {
+		"coverage-hash", 0, candidates, false, now); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.FinalizeImportJob(ctx, account.OwnerID, job.ID, "COMPLETE", "", now); err != nil {
@@ -71,7 +71,7 @@ func TestPerBankCoverageUsesJobBankOutcome(t *testing.T) {
 	candidates[0].Fingerprint = strings.Repeat("b", 32)
 	candidates[0].BankID = bri.BankID
 	if _, _, _, err := s.ImportBatch(ctx, account.OwnerID, incremental.ID, "delta-p0",
-		"delta-hash", 0, candidates, incrementalAt); err != nil {
+		"delta-hash", 0, candidates, false, incrementalAt); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.FinalizeImportJob(ctx, account.OwnerID, incremental.ID, "COMPLETE", "", incrementalAt); err != nil {
@@ -183,7 +183,7 @@ func TestAllBankCoverageIgnoresIncrementalDelta(t *testing.T) {
 		MethodCode: MethodQRIS, ParserVersion: "gmail-livin-v3", Description: "synthetic delta row",
 	}}
 	if _, _, _, err := s.ImportBatch(ctx, account.OwnerID, delta.ID, "delta-coverage-p0",
-		"delta-coverage-hash", 0, candidates, incrementalAt); err != nil {
+		"delta-coverage-hash", 0, candidates, false, incrementalAt); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.FinalizeImportJob(ctx, account.OwnerID, delta.ID, "COMPLETE", "", incrementalAt); err != nil {

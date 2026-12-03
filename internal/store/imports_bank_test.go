@@ -45,7 +45,7 @@ func TestImportBatchWritesOwnerBankAndMethod(t *testing.T) {
 		"totalMinor": int64(2_500_000)}
 
 	counts, importedIDs, replayed, err := s.ImportBatch(ctx, account.OwnerID, job.ID, "page-1",
-		"hash-1", 0, []ImportCandidate{candidate}, now)
+		"hash-1", 0, []ImportCandidate{candidate}, false, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,7 +65,7 @@ func TestImportBatchWritesOwnerBankAndMethod(t *testing.T) {
 
 	// A replayed batch returns the stored counts and never inserts a second row.
 	replayCounts, replayIDs, replayed, err := s.ImportBatch(ctx, account.OwnerID, job.ID, "page-1",
-		"hash-1", 0, []ImportCandidate{candidate}, now)
+		"hash-1", 0, []ImportCandidate{candidate}, false, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,21 +106,21 @@ func TestImportBatchRejectsCrossOwnerBankAndUnsourcedMethod(t *testing.T) {
 	candidate.BankID = bankA.BankID
 	candidate.MethodCode = MethodQRIS
 	if _, _, _, err := s.ImportBatch(ctx, ownerB.OwnerID, job.ID, "page-1", "hash-1", 0,
-		[]ImportCandidate{candidate}, now); !errors.Is(err, ErrInvalidBankSelection) {
+		[]ImportCandidate{candidate}, false, now); !errors.Is(err, ErrInvalidBankSelection) {
 		t.Fatalf("cross-owner bank error = %v, want ErrInvalidBankSelection", err)
 	}
 
 	candidate.BankID = ""
 	candidate.MethodCode = MethodQRIS
 	if _, _, _, err := s.ImportBatch(ctx, ownerB.OwnerID, job.ID, "page-2", "hash-2", 0,
-		[]ImportCandidate{candidate}, now); !errors.Is(err, ErrInvalidBankSelection) {
+		[]ImportCandidate{candidate}, false, now); !errors.Is(err, ErrInvalidBankSelection) {
 		t.Fatalf("method without bank error = %v, want ErrInvalidBankSelection", err)
 	}
 
 	candidate.BankID = ""
 	candidate.MethodCode = "VA"
 	if _, _, _, err := s.ImportBatch(ctx, ownerB.OwnerID, job.ID, "page-3", "hash-3", 0,
-		[]ImportCandidate{candidate}, now); !errors.Is(err, ErrInvalidMethodCode) {
+		[]ImportCandidate{candidate}, false, now); !errors.Is(err, ErrInvalidMethodCode) {
 		t.Fatalf("invalid method error = %v, want ErrInvalidMethodCode", err)
 	}
 	var rows int
@@ -148,7 +148,7 @@ func TestImportBatchKeepsLegacyCandidateWithoutBank(t *testing.T) {
 	candidate := importBankCandidate(t, s, eventAt)
 	candidate.ParserVersion = "livin-v1"
 	counts, importedIDs, _, err := s.ImportBatch(ctx, account.OwnerID, job.ID, "page-1",
-		"hash-1", 0, []ImportCandidate{candidate}, now)
+		"hash-1", 0, []ImportCandidate{candidate}, false, now)
 	if err != nil {
 		t.Fatal(err)
 	}

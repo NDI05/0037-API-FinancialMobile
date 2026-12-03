@@ -14,6 +14,7 @@ type fakeDeliveryStore struct {
 	due       []store.DueNotificationDelivery
 	sent      []string
 	failed    []failedCall
+	claimed   map[string]bool
 	sentCalls int
 }
 
@@ -27,6 +28,19 @@ type failedCall struct {
 func (f *fakeDeliveryStore) DueNotificationDeliveries(_ context.Context, _ time.Time,
 	_ int) ([]store.DueNotificationDelivery, error) {
 	return f.due, nil
+}
+
+func (f *fakeDeliveryStore) ClaimNotificationDelivery(_ context.Context, _ string, eventID,
+	deviceID string, _ time.Time) (bool, error) {
+	key := eventID + "/" + deviceID
+	if f.claimed == nil {
+		f.claimed = map[string]bool{}
+	}
+	if f.claimed[key] {
+		return false, nil
+	}
+	f.claimed[key] = true
+	return true, nil
 }
 
 func (f *fakeDeliveryStore) MarkNotificationDeliverySent(_ context.Context, _ string, eventID,
@@ -139,6 +153,34 @@ func TestDrainCancelsPermanentFailureAndExhaustedAttempts(t *testing.T) {
 			t.Fatalf("result = %+v, failed = %+v", result, deliveries.failed)
 		}
 	})
+}
+
+// Two workers can list the same due delivery. The atomic claim lets exactly one send; the loser
+// skips the row instead of double-delivering the same event to the device.
+func TestDrainSkipsDeliveryAlreadyClaimedByAnotherWorker(t *testing.T) {
+	now := time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC)
+	deliveries := &fakeDeliveryStore{due: []store.DueNotificationDelivery{{
+		OwnerID: "owner-1", EventID: "ntf_1", DeviceID: "dev_1", TxCount: 1, PushToken: "token-1",
+	}}}
+	sender := &fakeSender{}
+	first := &Worker{Store: deliveries, Sender: sender, Now: func() time.Time { return now }}
+	second := &Worker{Store: deliveries, Sender: sender, Now: func() time.Time { return now }}
+
+	firstResult, err := first.Drain(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if firstResult.Sent != 1 || len(sender.notifications) != 1 {
+		t.Fatalf("first drain = %+v sends=%d", firstResult, len(sender.notifications))
+	}
+	secondResult, err := second.Drain(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if secondResult.Sent != 0 || len(sender.notifications) != 1 {
+		t.Fatalf("second drain = %+v sends=%d, want no duplicate", secondResult,
+			len(sender.notifications))
+	}
 }
 
 func TestNotificationForCountNeverCarriesFinancialDetail(t *testing.T) {
