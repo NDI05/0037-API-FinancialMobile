@@ -272,3 +272,43 @@ func TestLegacyRowRepairRequiresSourceRefOnce(t *testing.T) {
 		t.Fatalf("conflicting sourceRef: %d", status)
 	}
 }
+
+// FR-26: a manual row's merchant label is owner-entered metadata, not imported evidence. Editing
+// the description with the editor's empty merchant field must not be treated as a repair, and the
+// merchant itself may be set or cleared without a fingerprint or source reference.
+func TestManualTransactionMerchantIsEditableMetadata(t *testing.T) {
+	h := newHarness(t)
+	h.register("manual-edit@example.test")
+	token, _ := h.login("manual-edit@example.test")
+
+	status, created := h.request("POST", "/v1/transactions", token, map[string]any{
+		"direction": "DEBIT", "source": "MANUAL", "amountMinor": 12_345,
+		"currency": "IDR", "eventAt": "2026-11-19T02:15:20Z", "description": "Uji manual",
+	})
+	if status != 201 {
+		t.Fatalf("create manual: %d %#v", status, created)
+	}
+	id := created["id"].(string)
+
+	// The pre-fix app sent the unchanged empty merchant label on every save.
+	status, patched := h.request("PATCH", "/v1/transactions/"+id, token, map[string]any{
+		"revision": created["revision"], "description": "Uji manual edit", "merchantLabel": "",
+	})
+	if status != 200 || patched["description"] != "Uji manual edit" {
+		t.Fatalf("manual description edit: %d %#v", status, patched)
+	}
+
+	status, patched = h.request("PATCH", "/v1/transactions/"+id, token, map[string]any{
+		"revision": patched["revision"], "merchantLabel": "Warung Uji",
+	})
+	if status != 200 || patched["merchantLabel"] != "Warung Uji" {
+		t.Fatalf("manual merchant set: %d %#v", status, patched)
+	}
+
+	status, patched = h.request("PATCH", "/v1/transactions/"+id, token, map[string]any{
+		"revision": patched["revision"], "merchantLabel": "",
+	})
+	if status != 200 || patched["merchantLabel"] != "" {
+		t.Fatalf("manual merchant clear: %d %#v", status, patched)
+	}
+}

@@ -554,7 +554,13 @@ type merchantRepair struct {
 func (s *Store) prepareMerchantRepair(ctx context.Context, ownerID string, current Transaction,
 	patch TransactionPatch) (*merchantRepair, error) {
 	if current.Source == "MANUAL" {
-		return nil, fmt.Errorf("merchant label of a manual transaction is not repairable")
+		// Manual rows have no imported identity to repair: the merchant label is ordinary
+		// owner-entered metadata (FR-26), so it may be edited or cleared without a fingerprint.
+		label := strings.TrimSpace(*patch.MerchantLabel)
+		if len(label) > 120 || (label != "" && isReferenceOnlyLabel(label)) {
+			return nil, ErrInvalidMerchantLabel
+		}
+		return &merchantRepair{merchantLabel: label, fingerprint: current.Fingerprint}, nil
 	}
 	expected := ""
 	if patch.ExpectedFingerprint != nil {
