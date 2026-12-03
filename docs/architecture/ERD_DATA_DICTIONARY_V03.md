@@ -2,7 +2,7 @@
 
 **Tanggal:** 3 Desember 2026 WIB
 **Status:** target skema pada branch integrasi `feat/finance-mobile-v03`; **belum merge ke `main` dan belum diterapkan ke database produksi**.
-**Sumber:** migrasi `internal/store/migrations/001.sql`–`029.sql`, diverifikasi dengan membuka database SQLite kosong melalui `store.Open` lalu memeriksa `sqlite_master`, `PRAGMA table_info`, `PRAGMA foreign_key_list`, dan `PRAGMA foreign_key_check`.
+**Sumber:** migrasi `internal/store/migrations/001.sql`–`033.sql`, diverifikasi dengan membuka database SQLite kosong melalui `store.Open` lalu memeriksa `sqlite_master`, `PRAGMA table_info`, `PRAGMA foreign_key_list`, dan `PRAGMA foreign_key_check`. Migrasi `033` menambahkan pemulihan notifikasi delta dan klaim pengiriman; jalur upgrade `032`→`033` diuji tanpa event retroaktif.
 
 Dokumen ini mencatat bentuk skema, bukan izin merge/deploy. Nama, email, nominal, dan contoh di sini sintetis.
 
@@ -163,8 +163,9 @@ Sesi `onboarding` hanya boleh mengakses route onboarding-safe. Sesi `full` diper
 | --- | --- | --- | --- |
 | `bank_id` | TEXT | ya | Bank pemilik; NULL untuk baris legacy yang tidak dapat dibuktikan |
 | `method_code` | TEXT | ya | `QRIS`/`TRANSFER`/`BI_FAST`; CHECK via trigger |
+| `notification_eligible` | INTEGER | tidak | 0/1, default **0**; hanya DEBIT yang baru diimpor batch DELTA. Penanda durable agar event yang gagal ditulis dapat direkonsiliasi setelah restart. Backfill, recovery, replay, impor manual, dan CREDIT selalu 0 |
 
-Kolom lama tetap: `amount_minor > 0`, `currency='IDR'`, `month_id` 7 karakter, `fingerprint` 32 karakter, UNIQUE `(owner_id, fingerprint)`, FK kategori dan refund. Indeks baru `(owner_id, bank_id, month_id, deleted_at, event_at_ms DESC, id)`.
+Kolom lama tetap: `amount_minor > 0`, `currency='IDR'`, `month_id` 7 karakter, `fingerprint` 32 karakter, UNIQUE `(owner_id, fingerprint)`, FK kategori dan refund. Indeks baru `(owner_id, bank_id, month_id, deleted_at, event_at_ms DESC, id)` dan indeks parsial `(owner_id, created_at, id) WHERE notification_eligible = 1` untuk backlog notifikasi. Baris legacy otomatis 0 sehingga migrasi tidak pernah memunculkan notifikasi retroaktif.
 
 ### `summaries` (dibangun ulang)
 
@@ -224,7 +225,15 @@ PK `(owner_id, event_id, tx_id)`; FK ke `notification_events` dan `transactions`
 
 ### `notification_deliveries`
 
-PK `(owner_id, event_id, device_id)`; state `PENDING`/`SENT`/`FAILED`/`CANCELLED`; `attempts >= 0`; FK ke event dan device ON DELETE CASCADE. Indeks `(state, next_retry_at)` untuk retry. Transport FCM belum diimplementasikan; backend hanya menyimpan baris `PENDING`.
+PK `(owner_id, event_id, device_id)`; state `PENDING`/`SENT`/`FAILED`/`CANCELLED`; `attempts >= 0`; FK ke event dan device ON DELETE CASCADE. Indeks `(state, next_retry_at)` untuk retry. Migrasi `033` menambahkan `claimed_until` (TEXT, nullable): lease 5 menit yang membuat tepat satu worker mengirim satu delivery saat drain paralel; lease kedaluwarsa kembali menjadi retry at-least-once. Transport FCM sudah diimplementasikan sebagai opt-in (`FCM_ENABLED`); tanpa service account/device token, backend hanya menyimpan baris `PENDING` dan pengiriman live berstatus NOT RUN.
+
+### Pemulihan notifikasi delta (migrasi `033`)
+
+- `transactions.notification_eligible` ditulis di transaksi insert yang sama dengan baris delta. Jika penulisan event/antrean setelah commit gagal, penanda tetap ada.
+- `ReconcileNotificationBacklog` membaca baris ber-penanda yang belum tertaut event, lalu memanggil `NotifyImported` yang idempoten. Penanda dihapus dalam transaksi event yang sama; kegagalan/rollback menyisakan penanda untuk percobaan berikutnya.
+- Rekonsiliasi berjalan di awal `gmail.Service.RunOnce` dan `push.Worker.Drain`, sehingga pulih setelah restart tanpa menunggu mailbox due.
+- Hanya DELTA yang menghasilkan event. Backfill, recovery, replay, impor manual, dan CREDIT tidak pernah diberi penanda; keputusan ini menjaga FR-105/BR-11/NFR-34.
+- Event yang sudah tertaut tidak dibuatkan event kedua; `NotifyImported` melewati ID yang sudah ter-link dan `notification_deliveries` memakai PK `(owner_id, event_id, device_id)`.
 
 ## 3. Entitas pendukung yang tidak berubah bentuk
 

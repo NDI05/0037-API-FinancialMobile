@@ -91,7 +91,7 @@ Sign-In dan onboarding diuji terpisah.
 - Nilai API memakai `amountMinor`. Untuk IDR pada implementasi ini, Rp55.000 dikirim sebagai
   `5500000`. Untuk impor transfer yang memenuhi syarat, nominal transaksi mencakup pokok
   dan biaya yang didebit, dihitung satu kali.
-- `GET /v1/transactions?monthId=2026-12&bankId=<bankId>` dan
+- `GET /v1/transactions?month=2026-12&bankId=<bankId>` dan
   `GET /v1/summaries/2026-12?bankId=<bankId>` memeriksa transaksi serta ringkasan bank yang sama.
 
 Contoh body transaksi manual dengan nilai sintetis. Ganti `bankId` dengan ID bank dari

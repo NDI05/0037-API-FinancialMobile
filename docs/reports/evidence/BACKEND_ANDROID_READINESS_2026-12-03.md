@@ -213,7 +213,7 @@ diperlukan, harus berupa migrasi idempoten terpisah dengan otorisasi pemilik.
 | `GET` | `/v1/banks/catalog?q=&limit=&cursor=` | Katalog terkurasi + alias |
 | `GET`/`POST` | `/v1/me/banks` | Daftar/tambah bank; kustom memakai `customName` |
 | `PATCH` | `/v1/me/banks/{bankId}` | Rename bank kustom atau arsip |
-| `GET` | `/v1/transactions?monthId=&bankId=` | Daftar transaksi |
+| `GET` | `/v1/transactions?month=&bankId=` | Daftar transaksi |
 | `POST` | `/v1/transactions` | Wajib `Idempotency-Key`; manual wajib `bankId` |
 | `GET`/`PUT` | `/v1/summaries/{monthID}?bankId=` | Ringkasan per bank |
 | `GET`/`POST` | `/v1/analyses` | Analisis per bank |
