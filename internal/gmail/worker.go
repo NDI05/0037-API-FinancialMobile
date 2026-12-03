@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -107,7 +108,7 @@ func (s *Service) runDelta(ctx context.Context, connection store.GmailConnection
 	}
 	// A recovery run encodes its month/baseline/checkpoint in the sealed page token. Resume there
 	// before touching history.list, otherwise a bounded recovery would restart from page one.
-	if _, _, _, resuming := decodeRecoveryState(job.PageToken); resuming {
+	if _, resuming := decodeRecoveryState(job.PageToken); resuming {
 		return s.recoverHistory(ctx, connection, accessToken, gate, job, "history_expired")
 	}
 	cursor := connection.HistoryCursor
@@ -157,28 +158,49 @@ func (s *Service) runDelta(ctx context.Context, connection store.GmailConnection
 	return nil
 }
 
-// recoveryTokenPrefix marks a delta job that is executing the cross-month recovery scan. The
-// sealed page token carries the current month, the pre-scan baseline historyId and the page token,
-// so a restart resumes exactly where the last acknowledged page ended.
 const (
-	recoveryTokenPrefix  = "recover:v1:"
-	recoveryReplayPrefix = "recover-replay:v1:"
-	recoveryScanComplete = "scan-complete"
+	legacyRecoveryTokenPrefix = "recover:v1:"
+	recoveryTokenPrefix       = "recover:v2:"
+	recoveryReplayPrefix      = "recover-replay:v1:"
+	recoveryScanComplete      = "scan-complete"
 )
 
-func encodeRecoveryState(month, baseline, pageToken string) string {
-	return recoveryTokenPrefix + month + ":" + baseline + ":" + pageToken
+// recoveryState keeps the search window stable across worker ticks. Gmail requires the same
+// search bounds when resuming with a page token.
+type recoveryState struct {
+	month     string
+	baseline  string
+	pageToken string
+	start     time.Time
+	end       time.Time
 }
 
-func decodeRecoveryState(raw string) (month, baseline, pageToken string, ok bool) {
-	if !strings.HasPrefix(raw, recoveryTokenPrefix) {
-		return "", "", "", false
+func (r recoveryState) encode() string {
+	return fmt.Sprintf("%s%s:%s:%d:%d:%s", recoveryTokenPrefix, r.month, r.baseline, r.start.Unix(),
+		r.end.Unix(), r.pageToken)
+}
+
+func decodeRecoveryState(raw string) (recoveryState, bool) {
+	if strings.HasPrefix(raw, recoveryTokenPrefix) {
+		parts := strings.SplitN(strings.TrimPrefix(raw, recoveryTokenPrefix), ":", 5)
+		if len(parts) != 5 || parts[0] == "" {
+			return recoveryState{}, false
+		}
+		start, startErr := strconv.ParseInt(parts[2], 10, 64)
+		end, endErr := strconv.ParseInt(parts[3], 10, 64)
+		if startErr != nil || endErr != nil || end < start {
+			return recoveryState{}, false
+		}
+		return recoveryState{month: parts[0], baseline: parts[1], pageToken: parts[4],
+			start: time.Unix(start, 0), end: time.Unix(end, 0)}, true
 	}
-	parts := strings.SplitN(strings.TrimPrefix(raw, recoveryTokenPrefix), ":", 3)
-	if len(parts) != 3 || parts[0] == "" {
-		return "", "", "", false
+	if strings.HasPrefix(raw, legacyRecoveryTokenPrefix) {
+		parts := strings.SplitN(strings.TrimPrefix(raw, legacyRecoveryTokenPrefix), ":", 3)
+		if len(parts) == 3 && parts[0] != "" {
+			return recoveryState{month: parts[0], baseline: parts[1], pageToken: parts[2]}, true
+		}
 	}
-	return parts[0], parts[1], parts[2], true
+	return recoveryState{}, false
 }
 
 // recoverHistory is the documented recovery path for an expired/missing history cursor. It:
@@ -197,43 +219,38 @@ func (s *Service) recoverHistory(ctx context.Context, connection store.GmailConn
 		return nil
 	}
 	now := s.Now()
-	baseline, resumeMonth, resumeToken := "", "", ""
-	resuming := false
-	if month, base, token, ok := decodeRecoveryState(job.PageToken); ok {
-		baseline, resumeMonth, resumeToken, resuming = base, month, token, true
-	}
+	resume, resuming := decodeRecoveryState(job.PageToken)
 	if !resuming {
-		// Capture the baseline BEFORE the scan: messages that arrive while the scan runs must replay
-		// through the delta, not disappear behind a newer cursor.
+		// Capture the baseline BEFORE the scan so arrivals during the scan replay from it.
 		profile, err := s.Provider.Profile(withOwner(ctx, connection.OwnerID), accessToken)
 		if err != nil {
 			s.failJob(ctx, connection, job, err)
 			return err
 		}
-		baseline = profile.HistoryID
+		resume.baseline = profile.HistoryID
 	}
-	months := s.backfillMonths(now)
-	if len(months) == 0 {
-		return nil
+	if resume.end.IsZero() {
+		resume.end = s.Now().Truncate(time.Second)
+		retentionStart := retention.NewWindow(resume.end).Start
+		resume.start = connection.LastSuccessAt
+		if resume.start.IsZero() {
+			resume.start = connection.LastAttemptAt
+		}
+		if resume.start.IsZero() || resume.start.Before(retentionStart) {
+			resume.start = retentionStart
+		}
+		if resume.start.After(resume.end) {
+			resume.start = resume.end
+		}
+		resume.start = resume.start.Truncate(time.Second)
 	}
-	retentionStart := retention.NewWindow(now).Start
-	rangeStart := connection.LastSuccessAt
-	if rangeStart.IsZero() {
-		rangeStart = connection.LastAttemptAt
-	}
-	if rangeStart.IsZero() || rangeStart.Before(retentionStart) {
-		rangeStart = retentionStart
-	}
-	if rangeStart.After(now) {
-		rangeStart = now
-	}
-	scanMonths := monthsBetween(rangeStart, now)
+	scanMonths := monthsBetween(resume.start, resume.end)
 	startIndex := 0
-	if resumeMonth == recoveryScanComplete {
+	if resume.month == recoveryScanComplete {
 		startIndex = len(scanMonths)
 	} else if resuming {
 		for index, month := range scanMonths {
-			if month == resumeMonth {
+			if month == resume.month {
 				startIndex = index
 				break
 			}
@@ -244,29 +261,29 @@ func (s *Service) recoverHistory(ctx context.Context, connection store.GmailConn
 	for index, month := range scanMonths[startIndex:] {
 		monthStart, monthEnd := monthWindow(month)
 		from := monthStart
-		if rangeStart.After(from) {
-			from = rangeStart
+		if resume.start.After(from) {
+			from = resume.start
 		}
 		to := monthEnd
-		if now.Before(to) {
-			to = now
+		if resume.end.Before(to) {
+			to = resume.end
 		}
 		startToken := ""
-		if resuming && month == resumeMonth {
-			startToken = resumeToken
+		if resuming && month == resume.month {
+			startToken = resume.pageToken
 		}
 		query := recoveryQuery(gate.queryFilter(), from, to)
 		progress, err := s.importMonthPages(ctx, connection, accessToken, month, startToken,
 			"recover:"+job.ID, query, func(page pageProgress) error {
-				nextToken := page.NextToken
-				if !page.Done {
-					nextToken = encodeRecoveryState(month, baseline, page.NextToken)
-				} else if nextIndex := startIndex + index + 1; nextIndex < len(scanMonths) {
-					nextToken = encodeRecoveryState(scanMonths[nextIndex], baseline, "")
-				} else {
-					nextToken = encodeRecoveryState(recoveryScanComplete, baseline, "")
+				next := resume
+				next.month, next.pageToken = month, page.NextToken
+				if page.Done {
+					next.month = recoveryScanComplete
+					if nextIndex := startIndex + index + 1; nextIndex < len(scanMonths) {
+						next.month = scanMonths[nextIndex]
+					}
 				}
-				return s.Store.CheckpointGmailSyncJob(ctx, connection.OwnerID, job.ID, nextToken,
+				return s.Store.CheckpointGmailSyncJob(ctx, connection.OwnerID, job.ID, next.encode(),
 					seen+page.Seen, imported+page.Imported, duplicates+page.Duplicates,
 					skipped+page.Skipped, pagesDone+page.PagesDone, s.Now())
 			})
@@ -289,12 +306,12 @@ func (s *Service) recoverHistory(ctx context.Context, connection store.GmailConn
 		now); err != nil {
 		return err
 	}
-	if err := s.Store.UpdateGmailSyncState(ctx, connection.OwnerID, "idle", baseline, "", now,
+	if err := s.Store.UpdateGmailSyncState(ctx, connection.OwnerID, "idle", resume.baseline, "", now,
 		now); err != nil {
 		return err
 	}
 	// Replay from the baseline so notifications that arrived during the recovery scan are not lost.
-	connection.HistoryCursor = baseline
+	connection.HistoryCursor = resume.baseline
 	return s.replayDeltaAfterRecovery(ctx, connection, accessToken, gate)
 }
 

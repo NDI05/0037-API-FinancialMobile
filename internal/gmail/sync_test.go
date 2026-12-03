@@ -789,6 +789,13 @@ func TestRecoveryResumesFromCheckpoint(t *testing.T) {
 	f := newSyncFixture(t)
 	f.Service.Settings.MaxPagesPerRun = 1
 	connection := f.connect(t, "100")
+	if err := f.Store.RecordGmailSuccess(ctx, f.Owner, f.Now.Add(-72*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	connection, err := f.Store.GetGmailConnection(ctx, f.Owner)
+	if err != nil {
+		t.Fatal(err)
+	}
 	f.Provider.HistoryErr = &APIError{Status: 404, Code: "not_found", Expired: true}
 	f.Provider.RawByID = map[string]RawMessage{
 		"m1": {ID: "m1", Raw: rawEmail("Transaksi Berhasil", livinBodyFor("10 Nov 2026 09:00:00"))},
@@ -817,12 +824,22 @@ func TestRecoveryResumesFromCheckpoint(t *testing.T) {
 	if jobState != "RUNNING" {
 		t.Fatalf("bounded recovery job state = %s, want RUNNING", jobState)
 	}
+	// The coordinator can finish another sync unit between these ticks. The resumed query must
+	// still use the original bounds so the saved Gmail page token belongs to that query.
+	later := f.Now.Add(time.Minute)
+	f.Service.Now = func() time.Time { return later }
+	if err := f.Store.RecordGmailSuccess(ctx, f.Owner, later); err != nil {
+		t.Fatal(err)
+	}
 	connection, err = f.Store.GetGmailConnection(ctx, f.Owner)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := f.Service.runDelta(ctx, connection, "access-1"); err != nil {
 		t.Fatalf("second recovery tick: %v", err)
+	}
+	if len(f.Provider.ListQueries) != 2 || f.Provider.ListQueries[0] != f.Provider.ListQueries[1] {
+		t.Fatalf("recovery changed the query while resuming: %v", f.Provider.ListQueries)
 	}
 	recovered, err := f.Store.GetGmailConnection(ctx, f.Owner)
 	if err != nil {
