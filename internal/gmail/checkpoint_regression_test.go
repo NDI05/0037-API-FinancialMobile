@@ -63,11 +63,14 @@ func TestDeltaCompletesAtomicallyAndKeepsNewerManualRequest(t *testing.T) {
 		t.Fatalf("initial request: queued=%v err=%v", queued, err)
 	}
 	connection := f.connection(t)
+	f.Provider.RawByID = map[string]RawMessage{
+		"m1": {Raw: rawEmail("Pembayaran Berhasil!", livinBodyFor("24 Nov 2026 09:00:00"))},
+	}
 	f.Provider.OnHistory = func(_ context.Context, cursor, token string) (HistoryPage, error) {
 		if cursor != "100" || token != "" {
 			t.Fatalf("terminal page replay lost its checkpoint: cursor=%q token=%q", cursor, token)
 		}
-		return HistoryPage{LatestHistoryID: "900"}, nil
+		return HistoryPage{MessageIDs: []string{"m1"}, LatestHistoryID: "900"}, nil
 	}
 	if _, err := f.Store.DB.Exec(`CREATE TRIGGER reject_test_cursor BEFORE UPDATE OF history_cursor
 		ON gmail_connections WHEN NEW.history_cursor = '900'
@@ -90,6 +93,15 @@ func TestDeltaCompletesAtomicallyAndKeepsNewerManualRequest(t *testing.T) {
 	}
 	if err := f.Service.runDelta(ctx, connection, "access-1"); err != nil {
 		t.Fatal(err)
+	}
+	var seen, imported, duplicates int
+	if err := f.Store.DB.QueryRow(`SELECT seen_count, imported_count, duplicate_count
+		FROM gmail_sync_jobs WHERE id = ?`, job.ID).Scan(&seen, &imported, &duplicates); err != nil {
+		t.Fatal(err)
+	}
+	if seen != 1 || imported != 1 || duplicates != 0 || f.transactionCount(t) != 1 {
+		t.Fatalf("retry counts: seen=%d imported=%d duplicates=%d rows=%d",
+			seen, imported, duplicates, f.transactionCount(t))
 	}
 	after := f.connection(t)
 	if after.HistoryCursor != "900" || !after.SyncRequestedAt.Equal(newRequest) ||

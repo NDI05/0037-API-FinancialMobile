@@ -106,6 +106,21 @@ func (s *Store) crossSourceDuplicateTx(ctx context.Context, tx *sql.Tx, ownerID 
 }
 
 func (s *Store) CreateImportJob(ctx context.Context, ownerID, monthID, templateVersion string, now time.Time) (ImportJob, error) {
+	return s.createImportJob(ctx, ownerID, monthID, templateVersion, NewID("job"), now)
+}
+
+// EnsureGmailHistoryImportJob reuses the same per-month import job when a Gmail history page's
+// data committed but its sync checkpoint did not. Batch replay then returns the original counts.
+func (s *Store) EnsureGmailHistoryImportJob(ctx context.Context, ownerID, monthID, gmailJobID string,
+	page int, now time.Time) (ImportJob, error) {
+	identity := fmt.Sprintf("%s:%s:%d:%s", ownerID, gmailJobID, page, monthID)
+	sum := sha256.Sum256([]byte(identity))
+	id := "job_" + hex.EncodeToString(sum[:16])
+	return s.createImportJob(ctx, ownerID, monthID, GmailIncrementalImportTemplateVersion, id, now)
+}
+
+func (s *Store) createImportJob(ctx context.Context, ownerID, monthID, templateVersion, id string,
+	now time.Time) (ImportJob, error) {
 	monthStart, monthEnd, err := ParseMonth(monthID)
 	if err != nil {
 		return ImportJob{}, err
@@ -121,10 +136,9 @@ func (s *Store) CreateImportJob(ctx context.Context, ownerID, monthID, templateV
 	if err := s.ensureNoDeletion(ctx, ownerID); err != nil {
 		return ImportJob{}, err
 	}
-	id := NewID("job")
 	_, err = s.DB.ExecContext(ctx, `INSERT INTO import_jobs
 		(id, owner_id, month_id, state, template_version, started_at)
-		VALUES (?, ?, ?, 'CREATED', ?, ?)`,
+		VALUES (?, ?, ?, 'CREATED', ?, ?) ON CONFLICT(id) DO NOTHING`,
 		id, ownerID, monthID, templateVersion, nowString(now))
 	if err != nil {
 		return ImportJob{}, err

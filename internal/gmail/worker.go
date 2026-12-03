@@ -128,7 +128,7 @@ func (s *Service) runDelta(ctx context.Context, connection store.GmailConnection
 			return listErr
 		}
 		progress, err := s.importHistoryMessages(ctx, connection, accessToken, gate,
-			page.MessageIDs, !replay)
+			job, page.MessageIDs, !replay)
 		if err != nil {
 			s.failJob(ctx, connection, job, err)
 			return err
@@ -350,7 +350,7 @@ func (s *Service) replayDeltaAfterRecovery(ctx context.Context, connection store
 			return listErr
 		}
 		progress, err := s.importHistoryMessages(ctx, connection, accessToken, gate,
-			page.MessageIDs, false)
+			job, page.MessageIDs, false)
 		if err != nil {
 			s.failJob(ctx, connection, job, err)
 			return err
@@ -706,7 +706,7 @@ func (s *Service) notifyImported(ctx context.Context, ownerID string, transactio
 // group through the normal ingest pipeline. It returns the aggregate counts so the caller can
 // checkpoint the DELTA job with the same numbers the per-month import jobs recorded.
 func (s *Service) importHistoryMessages(ctx context.Context, connection store.GmailConnection,
-	accessToken string, gate *sourceGate, messageIDs []string,
+	accessToken string, gate *sourceGate, job store.GmailSyncJob, messageIDs []string,
 	notify bool) (pageProgress, error) {
 	if len(messageIDs) == 0 {
 		return pageProgress{}, nil
@@ -731,12 +731,11 @@ func (s *Service) importHistoryMessages(ctx context.Context, connection store.Gm
 	var total pageProgress
 	for _, month := range months {
 		candidates := byMonth[month]
-		importJob, err := s.Store.CreateImportJob(ctx, connection.OwnerID, month,
-			store.GmailIncrementalImportTemplateVersion, now)
+		importJob, err := s.Store.EnsureGmailHistoryImportJob(ctx, connection.OwnerID, month,
+			job.ID, job.PagesDone, now)
 		if err != nil {
 			return total, err
 		}
-		seen := 0
 		for start := 0; start < len(candidates); start += 100 {
 			end := start + 100
 			if end > len(candidates) {
@@ -753,11 +752,8 @@ func (s *Service) importHistoryMessages(ctx context.Context, connection store.Gm
 				return inner
 			})
 			if importErr != nil {
-				s.finalizeMonthJob(ctx, connection.OwnerID, importJob.ID,
-					pageProgress{Seen: seen}, "PARTIAL", "import_failed")
 				return total, importErr
 			}
-			seen += counts.Matched
 			total.Seen += counts.Matched
 			total.Imported += counts.Imported
 			total.Duplicates += counts.Duplicates
@@ -767,11 +763,12 @@ func (s *Service) importHistoryMessages(ctx context.Context, connection store.Gm
 				s.notifyImported(ctx, connection.OwnerID, importedIDs)
 			}
 		}
-		state := "COMPLETE"
-		if seen == 0 {
-			state = "EMPTY"
+		if err := s.withDatabaseRetry(ctx, func() error {
+			_, err := s.Store.FinalizeImportJob(ctx, connection.OwnerID, importJob.ID, "COMPLETE", "", now)
+			return err
+		}); err != nil {
+			return total, err
 		}
-		s.finalizeMonthJob(ctx, connection.OwnerID, importJob.ID, pageProgress{Seen: seen}, state, "")
 	}
 	return total, nil
 }

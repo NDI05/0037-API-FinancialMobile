@@ -534,7 +534,7 @@ func TestDeltaNotifierOnlyAfterCommittedDeltaImport(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := f.Service.importHistoryMessages(context.Background(), connection, "access-1", gate,
-		[]string{"recovery-1"}, false); err != nil {
+		store.GmailSyncJob{ID: store.NewID("gsj")}, []string{"recovery-1"}, false); err != nil {
 		t.Fatal(err)
 	}
 	if len(notifier.calls) != 1 {
@@ -602,7 +602,7 @@ func TestSourceGateImportsJagoTransferWhenActiveSourceAndSenderMatch(t *testing.
 		t.Fatal(err)
 	}
 	if _, err := f.Service.importHistoryMessages(context.Background(), connection, "access-1", gate,
-		[]string{"synthetic-jago-transfer-import"}, true); err != nil {
+		store.GmailSyncJob{ID: store.NewID("gsj")}, []string{"synthetic-jago-transfer-import"}, true); err != nil {
 		t.Fatal(err)
 	}
 	var bankID, methodCode string
@@ -648,7 +648,7 @@ func TestSourceGateImportsJagoOpeningSentenceOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := f.Service.importHistoryMessages(context.Background(), connection, "access-1", gate,
-		[]string{messageID}, true); err != nil {
+		store.GmailSyncJob{ID: store.NewID("gsj")}, []string{messageID}, true); err != nil {
 		t.Fatal(err)
 	}
 	if got := f.transactionCount(t); got != 1 {
@@ -695,7 +695,7 @@ func TestSourceGateImportsJagoThankYouOpeningOnce(t *testing.T) {
 	}
 	for attempt := 0; attempt < 2; attempt++ {
 		if _, err := f.Service.importHistoryMessages(context.Background(), connection, "access-1",
-			gate, []string{messageID}, true); err != nil {
+			gate, store.GmailSyncJob{ID: store.NewID("gsj")}, []string{messageID}, true); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -733,7 +733,7 @@ func TestSourceGateJagoThankYouOwnAccountImportsNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := f.Service.importHistoryMessages(context.Background(), connection, "access-1", gate,
-		[]string{messageID}, true); err != nil {
+		store.GmailSyncJob{ID: store.NewID("gsj")}, []string{messageID}, true); err != nil {
 		t.Fatal(err)
 	}
 	if got := f.transactionCount(t); got != 0 {
@@ -764,7 +764,7 @@ func TestSourceGateJagoThankYouFooterImportsNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := f.Service.importHistoryMessages(context.Background(), connection, "access-1", gate,
-		[]string{messageID}, true); err != nil {
+		store.GmailSyncJob{ID: store.NewID("gsj")}, []string{messageID}, true); err != nil {
 		t.Fatal(err)
 	}
 	if got := f.transactionCount(t); got != 0 {
@@ -834,7 +834,7 @@ func TestSourceGateHeldJagoVariantsImportNothing(t *testing.T) {
 				t.Fatal(err)
 			}
 			if _, err := f.Service.importHistoryMessages(context.Background(), connection, "access-1",
-				gate, []string{messageID}, true); err != nil {
+				gate, store.GmailSyncJob{ID: store.NewID("gsj")}, []string{messageID}, true); err != nil {
 				t.Fatal(err)
 			}
 			if got := f.transactionCount(t); got != 0 {
@@ -867,7 +867,7 @@ func TestSourceGateJagoOwnAccountImportsNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := f.Service.importHistoryMessages(context.Background(), connection, "access-1", gate,
-		[]string{messageID}, true); err != nil {
+		store.GmailSyncJob{ID: store.NewID("gsj")}, []string{messageID}, true); err != nil {
 		t.Fatal(err)
 	}
 	if got := f.transactionCount(t); got != 0 {
@@ -898,7 +898,7 @@ func TestSourceGateJagoCompletionFooterImportsNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := f.Service.importHistoryMessages(context.Background(), connection, "access-1", gate,
-		[]string{messageID}, true); err != nil {
+		store.GmailSyncJob{ID: store.NewID("gsj")}, []string{messageID}, true); err != nil {
 		t.Fatal(err)
 	}
 	if got := f.transactionCount(t); got != 0 {
@@ -965,7 +965,7 @@ func TestJagoIncomingCreditNeverImports(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := f.Service.importHistoryMessages(context.Background(), connection, "access-1", gate,
-		[]string{"synthetic-jago-incoming"}, true); err != nil {
+		store.GmailSyncJob{ID: store.NewID("gsj")}, []string{"synthetic-jago-incoming"}, true); err != nil {
 		t.Fatal(err)
 	}
 	if got := f.transactionCount(t); got != 0 {
@@ -989,7 +989,7 @@ func TestJagoTransferReplayUsesGmailMessageIdentity(t *testing.T) {
 	importOne := func(id string) {
 		t.Helper()
 		if _, err := f.Service.importHistoryMessages(context.Background(), connection, "access-1",
-			gate, []string{id}, true); err != nil {
+			gate, store.GmailSyncJob{ID: store.NewID("gsj")}, []string{id}, true); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -1036,7 +1036,7 @@ func TestJagoTransferFeeCountedOnceAtTotal(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := f.Service.importHistoryMessages(context.Background(), connection, "access-1", gate,
-		[]string{"synthetic-jago-total"}, true); err != nil {
+		store.GmailSyncJob{ID: store.NewID("gsj")}, []string{"synthetic-jago-total"}, true); err != nil {
 		t.Fatal(err)
 	}
 	var count int
@@ -1073,7 +1073,7 @@ func TestActiveJagoTransferSourceStillHoldsGenericVariants(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := f.Service.importHistoryMessages(context.Background(), connection, "access-1", gate,
-		[]string{"synthetic-jago-generic-transfer", "synthetic-jago-generic-payment"}, true); err != nil {
+		store.GmailSyncJob{ID: store.NewID("gsj")}, []string{"synthetic-jago-generic-transfer", "synthetic-jago-generic-payment"}, true); err != nil {
 		t.Fatal(err)
 	}
 	if got := f.transactionCount(t); got != 0 {
