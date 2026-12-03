@@ -9,11 +9,12 @@ Repositori layanan Go untuk Finance Mobile. Kode aplikasi ada di `cmd/` dan `int
 
 ## Backend Finance Mobile v0.3
 
-Branch `feat/finance-mobile-v03` pada `a6be509` sudah diverifikasi untuk pengujian HTTP
-lokal. SRS Finance Mobile v0.3 di workspace Android menjadi acuan produk. Dokumen lama
-di bawah membantu menelusuri riwayat pengembangan.
+Branch `feat/finance-mobile-v03` pada kandidat fungsional `4c776dc` sudah diverifikasi untuk
+pengujian HTTP lokal. SRS Finance Mobile v0.3 di workspace Android menjadi acuan produk. Dokumen
+lama di bawah membantu menelusuri riwayat pengembangan.
 
 - [Mulai menguji API dan Swagger](docs/specifications/contracts/FINANCE_MOBILE_V03_OPENAPI.md)
+- [Bukti validasi final kandidat `4c776dc`](docs/reports/evidence/FINAL_VALIDATION_4c776dc_2026-12-03.md)
 - [Bukti kesiapan backend v0.3](docs/reports/evidence/BACKEND_ANDROID_READINESS_2026-12-03.md)
 - [Bukti pengujian Gmail langsung sebelumnya](docs/reports/evidence/LIVE_VALIDATION_V03_2026-12-03.md)
 

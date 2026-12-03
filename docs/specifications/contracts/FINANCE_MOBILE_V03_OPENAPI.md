@@ -1,7 +1,9 @@
 # Finance Mobile v0.3 — OpenAPI dan Swagger UI
 
 **Tanggal:** 3 Desember 2026 WIB
-Kontrak runtime v0.3 diperiksa pada branch `feat/finance-mobile-v03` di `a6be509`. Host uji tersedia secara lokal.
+Kontrak runtime v0.3 diperiksa pada branch `feat/finance-mobile-v03` di kandidat fungsional
+`4c776dc`. Host uji tersedia secara lokal; bukti final ada di
+[`FINAL_VALIDATION_4c776dc_2026-12-03.md`](../../reports/evidence/FINAL_VALIDATION_4c776dc_2026-12-03.md).
 
 ## Lokasi
 
@@ -17,14 +19,14 @@ Spesifikasi di-embed ke binary dengan `//go:embed openapi.json`, sehingga dokume
 
 ## Membuka Swagger dan menguji backend
 
-Server uji SE pada 3 Desember 2026 menggunakan `http://127.0.0.1:18094`.
-`/healthz`, `/readyz`, `/docs`, dan `/openapi.json` merespons HTTP 200 saat diperiksa.
-Untuk mengirim request ke instance ini, atur base URL klien HTTP ke
-`http://127.0.0.1:18094`. Kontrak OpenAPI memakai URL relatif `/`. Tombol
+Server uji final pada 3 Desember 2026 menggunakan `http://127.0.0.1:18097` (salinan SQLite
+kandidat `4c776dc`). `/healthz`, `/readyz`, `/docs`, dan `/openapi.json` merespons HTTP 200 saat
+diperiksa. Untuk mengirim request ke instance ini, atur base URL klien HTTP ke
+`http://127.0.0.1:18097`. Kontrak OpenAPI memakai URL relatif `/`. Tombol
 **Try it out** mengikuti host dan port instance yang menyajikan Swagger.
 
 ```bash
-api_base=http://127.0.0.1:18094
+api_base=http://127.0.0.1:18097
 curl -fsS "$api_base/readyz"
 curl -fsS "$api_base/openapi.json" -o /tmp/finance-mobile-openapi.json
 ```

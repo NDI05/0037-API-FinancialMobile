@@ -178,3 +178,22 @@ Bukti: [`GMAIL_QRIS_SE_2026-12-03.md`](../evidence/GMAIL_QRIS_SE_2026-12-03.md).
 - Mode browser menyelesaikan callback OAuth pada halaman HTTP dengan hasil yang dapat dibaca Safari. Android tetap memakai deep link.
 - Build, vet, dan seluruh tes Go lulus. Smoke backend lokal mengembalikan OpenAPI dengan server relatif dan halaman HTML untuk state browser yang tidak valid.
 - Pengujian berikutnya memerlukan persetujuan Google dari akun tester. Verifikasi status koneksi dan panggilan Gmail live pada sesi uji sebelum menghitung impor per bank.
+
+## Validasi final dan serah terima — 3 Desember 2026 WIB
+
+| Area | Hasil | Status |
+| --- | --- | --- |
+| Kandidat | `4c776dc` diuji dari salinan SQLite konsisten pada `127.0.0.1:18097`; listener `18090` tetap berjalan. | PASS |
+| OAuth Gmail | `connected=true`, `needs_reauth=false`; replay dan DELTA memakai refresh token yang sama. | PASS |
+| Backfill | 971 baris: Mandiri 824 QRIS + 104 BI-FAST; BRI 30 QRIS + 5 TRANSFER + 8 BI-FAST. | PASS |
+| Replay Desember | 11 dilihat → 0 impor, 6 duplikat, 5 skip; baris/total tetap. | PASS |
+| Replay Maret | 132 dilihat → 0 impor, 113 duplikat, 19 skip; BRI dan BI-FAST tidak bertambah. | PASS |
+| BI-FAST | 112 baris, 112 fingerprint unik, 112 `source_ref_hash` unik; pokok+biaya sekali. | PASS |
+| DELTA | `POST /v1/gmail/sync` → `202`; job `COMPLETE` 0/0/0/0 (siklus kosong). | PASS |
+| FCM server | Rekonsiliasi, idempotensi, klaim lease, klasifikasi token, migrasi `032`→`033` PASS. | PASS |
+| FCM live | Service account Firebase dan token perangkat belum tersedia. | NOT RUN |
+| Jago live | 0 baris; QRIS/TRANSFER tetap `active=0`; parser/replay sintetis PASS. | BLOCKED |
+| Build/kontrak | `gofmt`, `build`, `vet`, `test ./...`, migrasi, OpenAPI/Swagger, smoke produksi PASS. | PASS |
+| Merge/deploy | `main` masih `dda75ba`; host UAT masih kode lama. | Menunggu otorisasi |
+
+Bukti: [`FINAL_VALIDATION_4c776dc_2026-12-03.md`](../evidence/FINAL_VALIDATION_4c776dc_2026-12-03.md).
