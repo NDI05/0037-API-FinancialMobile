@@ -56,6 +56,21 @@ type TokenSource interface {
 	Token(ctx context.Context) (string, error)
 }
 
+// StaticTokenSource supplies a pre-issued OAuth2 access token. It exists for short-lived UAT runs
+// where an operator mints a token outside the backend (for example from an existing Firebase CLI
+// session). The token stays in memory: this type never logs, caches to disk or persists it.
+type StaticTokenSource struct{ token string }
+
+func NewStaticTokenSource(token string) (*StaticTokenSource, error) {
+	token = strings.TrimSpace(token)
+	if token == "" {
+		return nil, errors.New("fcm access token is empty")
+	}
+	return &StaticTokenSource{token: token}, nil
+}
+
+func (s *StaticTokenSource) Token(context.Context) (string, error) { return s.token, nil }
+
 // ServiceAccountTokenSource exchanges a Google service-account key for an FCM access token. The
 // private key and the cached token stay in memory; neither is logged or persisted.
 type ServiceAccountTokenSource struct {
@@ -212,7 +227,9 @@ func (s *FCMSender) Send(ctx context.Context, token string,
 			"android": map[string]any{
 				"priority": "normal",
 				"notification": map[string]string{
-					"channel_id": "transactions",
+					// Must match TransactionNotifications.CHANNEL_ID in the Android app;
+					// otherwise a background notification has no channel to post to.
+					"channel_id": "pam_transaction_new",
 				},
 			},
 		},

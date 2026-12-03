@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -147,7 +148,7 @@ func run() error {
 	// notification_deliveries rows stay PENDING and no delivery success is claimed.
 	var pushCancel context.CancelFunc
 	if cfg.FCM.Enabled {
-		tokenSource, err := push.NewServiceAccountTokenSource(cfg.FCM.CredentialsJSON, nil)
+		tokenSource, err := fcmTokenSource(cfg.FCM)
 		if err != nil {
 			return err
 		}
@@ -215,4 +216,24 @@ func run() error {
 	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer shutdownCancel()
 	return server.Shutdown(shutdownCtx)
+}
+
+// fcmTokenSource resolves the single configured sender identity. Access-token forms are a
+// short-lived UAT seam; a service-account key remains the production path. The token value is
+// only kept in memory and is never logged.
+func fcmTokenSource(cfg config.FCM) (push.TokenSource, error) {
+	switch {
+	case strings.TrimSpace(cfg.CredentialsJSON) != "":
+		return push.NewServiceAccountTokenSource(cfg.CredentialsJSON, nil)
+	case strings.TrimSpace(cfg.AccessToken) != "":
+		return push.NewStaticTokenSource(cfg.AccessToken)
+	case strings.TrimSpace(cfg.AccessTokenFile) != "":
+		raw, err := os.ReadFile(cfg.AccessTokenFile)
+		if err != nil {
+			return nil, fmt.Errorf("read FCM_ACCESS_TOKEN_FILE: %w", err)
+		}
+		return push.NewStaticTokenSource(string(raw))
+	default:
+		return nil, errors.New("FCM sender identity is not configured")
+	}
 }

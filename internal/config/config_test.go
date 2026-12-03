@@ -388,4 +388,24 @@ func TestJWTIssuerMatchesEnvExampleAndFCMValidation(t *testing.T) {
 	if fcm.FCM.WorkerInterval != 30*time.Second || fcm.FCM.MaxAttempts != 5 {
 		t.Fatalf("FCM defaults = %+v", fcm.FCM)
 	}
+	token, err := Load(map[string]string{"APP_ENV": "development", "FCM_ENABLED": "true",
+		"FCM_PROJECT_ID": "demo", "FCM_ACCESS_TOKEN": "uat-token"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if token.FCM.AccessToken != "uat-token" || token.FCM.CredentialsJSON != "" {
+		t.Fatalf("FCM access token = %+v", token.FCM)
+	}
+	file, err := Load(map[string]string{"APP_ENV": "development", "FCM_ENABLED": "true",
+		"FCM_PROJECT_ID": "demo", "FCM_ACCESS_TOKEN_FILE": "/tmp/token"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if file.FCM.AccessTokenFile != "/tmp/token" {
+		t.Fatalf("FCM token file = %+v", file.FCM)
+	}
+	if _, err := Load(map[string]string{"APP_ENV": "development", "FCM_ENABLED": "true",
+		"FCM_PROJECT_ID": "demo", "FCM_ACCESS_TOKEN": "a", "FCM_CREDENTIALS_JSON": "{}"}); err == nil {
+		t.Fatal("ambiguous FCM sender identity was accepted")
+	}
 }
