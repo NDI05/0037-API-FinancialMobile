@@ -216,3 +216,9 @@ Bukti: [`LIVE_CLOSURE_2026-12-03.md`](../evidence/LIVE_CLOSURE_2026-12-03.md),
 [`LIVE_JAGO_DELTA_2026-12-03.md`](../evidence/LIVE_JAGO_DELTA_2026-12-03.md),
 [`LIVE_FCM_2026-12-03.md`](../evidence/LIVE_FCM_2026-12-03.md), dan
 [`LIVE_QA_BASELINE_2026-12-03.md`](../evidence/LIVE_QA_BASELINE_2026-12-03.md).
+
+## Aktivasi Jago — 4 Desember 2026 WIB
+
+- Pemilik menyetujui Transfer dan cakupan awal QRIS tip nol. Migrasi `034` mengaktifkan dua sumber dengan templat yang telah diverifikasi. QRIS bertip menunggu bukti total debit.
+- Kandidat harus diverifikasi pada database baru dan upgrade dari `033`. Sebelum rilis, verifikasi juga cakupan historis Jago pada akun yang sudah menyelesaikan backfill sebelum aktivasi.
+- Uji email DELTA baru, notifikasi Android sesuai AC11, dan pencocokan OpenAPI dari versi deploy tetap menjadi syarat lampiran SRS final.

@@ -24,8 +24,8 @@ func TestFreshDatabaseReachesOnboardingSchema(t *testing.T) {
 	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations`).Scan(&count); err != nil {
 		t.Fatal(err)
 	}
-	if count != 33 {
-		t.Fatalf("migration count = %d, want 33", count)
+	if count != 34 {
+		t.Fatalf("migration count = %d, want 34", count)
 	}
 	for version := 23; version <= 32; version++ {
 		var exists int
@@ -48,8 +48,8 @@ func TestFreshDatabaseReachesOnboardingSchema(t *testing.T) {
 		Scan(&sources); err != nil {
 		t.Fatal(err)
 	}
-	if sources != 5 {
-		t.Fatalf("active import sources = %d, want 5 (Mandiri QRIS/BI_FAST + BRI QRIS/TRANSFER/BI_FAST; Jago held)",
+	if sources != 7 {
+		t.Fatalf("active import sources = %d, want 7 (Mandiri QRIS/BI_FAST, BRI QRIS/TRANSFER/BI_FAST, Jago QRIS/TRANSFER)",
 			sources)
 	}
 	var jagoDomains string
@@ -60,7 +60,7 @@ func TestFreshDatabaseReachesOnboardingSchema(t *testing.T) {
 	if strings.Contains(jagoDomains, ".example") || !strings.Contains(jagoDomains, "jago.com") {
 		t.Fatalf("jago seed domains = %s", jagoDomains)
 	}
-	assertJagoSourcesHeld(t, db)
+	assertJagoSourcesActive(t, db)
 
 	for _, column := range []struct {
 		table, name string
@@ -224,8 +224,8 @@ func TestUpgradeFrom022PreservesLegacyDataAndLeavesBanksNull(t *testing.T) {
 	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations`).Scan(&count); err != nil {
 		t.Fatal(err)
 	}
-	if count != 33 {
-		t.Fatalf("upgraded migrations = %d, want 33", count)
+	if count != 34 {
+		t.Fatalf("upgraded migrations = %d, want 34", count)
 	}
 	var txCount int
 	var total int64
@@ -315,8 +315,8 @@ func TestUpgradeFrom022PreservesLegacyDataAndLeavesBanksNull(t *testing.T) {
 	if err := db2.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations`).Scan(&after); err != nil {
 		t.Fatal(err)
 	}
-	if after != 33 {
-		t.Fatalf("second boot migrations = %d, want 33", after)
+	if after != 34 {
+		t.Fatalf("second boot migrations = %d, want 34", after)
 	}
 }
 

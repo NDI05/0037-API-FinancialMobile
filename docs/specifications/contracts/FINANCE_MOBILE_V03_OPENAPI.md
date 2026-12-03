@@ -134,7 +134,7 @@ hasil transaksi setelah worker berjalan.
 | Mandiri QRIS | Backfill dan replay pernah lulus pada Gmail live. Uji terbaru membutuhkan consent ulang. |
 | Mandiri BI-FAST dan BRI QRIS/TRANSFER/BI_FAST | Impor dan replay lulus dengan fixture. Uji mailbox live masih terbuka. |
 | Jago QRIS | 8 baris Desember 2026 (total agregat 129.550.000 minor), replay 18/0/8/10, private matching 8/8. Tip positif belum terbukti; source tetap `active=0`. |
-| Jago TRANSFER | 16 baris November 2026 (total agregat 930.511.900 minor), replay 87/0/16/71, private matching 16/16, OI-25 dan pengecualian PASS. Aktivasi menunggu persetujuan; source tetap `active=0`. |
+| Jago TRANSFER | 16 baris November 2026 (total agregat 930.511.900 minor), replay 87/0/16/71, private matching 16/16, OI-25 dan pengecualian PASS. Sumber berstatus `active=0` saat pengujian baseline. |
 | DELTA | Tiga job baru `0/0/0/0` `COMPLETE` dalam 31 menit observasi; 971 transaksi tetap. Impor dari email bank asli belum terbukti (siklus kosong). |
 | FCM | Pengiriman live dari fixture Gmail sintetis: 3 event `DELTA`, 3 delivery `SENT` dengan provider ref, notifikasi generik tampil di channel `pam_transaction_new`. Replay, restart, retry, dan klaim paralel PASS. Pemicu email bank asli belum terbukti. |
 | Host UAT | `https://pam-70-153-86-163.sslip.io` masih menjalankan `24d22ec`; health/readiness/OpenAPI/docs 200 dan OpenAPI identik dengan repo. Kode closure belum dideploy. |

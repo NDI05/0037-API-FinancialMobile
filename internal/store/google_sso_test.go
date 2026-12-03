@@ -23,7 +23,7 @@ func newSSOStore(t *testing.T) (*Store, context.Context) {
 	return New(db, make([]byte, 32), 1), ctx
 }
 
-func TestSchemaHasExactly33Migrations(t *testing.T) {
+func TestSchemaHasExactly34Migrations(t *testing.T) {
 	ctx := context.Background()
 	db, err := Open(ctx, config.Database{URL: "file:" + filepath.Join(t.TempDir(), "pam.db")})
 	if err != nil {
@@ -34,8 +34,8 @@ func TestSchemaHasExactly33Migrations(t *testing.T) {
 	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations`).Scan(&count); err != nil {
 		t.Fatal(err)
 	}
-	if count != 33 {
-		t.Fatalf("migration count = %d, want 33", count)
+	if count != 34 {
+		t.Fatalf("migration count = %d, want 34", count)
 	}
 }
 
@@ -82,8 +82,8 @@ func TestUpgradeFrom020AppliesGoogleSSO(t *testing.T) {
 	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations`).Scan(&count); err != nil {
 		t.Fatal(err)
 	}
-	if count != 33 {
-		t.Fatalf("upgraded migrations = %d, want 33", count)
+	if count != 34 {
+		t.Fatalf("upgraded migrations = %d, want 34", count)
 	}
 	s := New(db, make([]byte, 32), 1)
 	owner := OwnerIDForEmail("upgrade@example.test")

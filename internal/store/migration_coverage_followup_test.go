@@ -11,11 +11,10 @@ import (
 	"github.com/pam/recap/backend-go/internal/config"
 )
 
-// PM follow-up: migrations 030/031/032 must be additive on an installed 029 database. A legacy job
+// PM follow-up: migrations after 029 must be additive on an installed 029 database. A legacy job
 // has no per-bank rows, so coverage must fall back to manual instead of inheriting another bank's
-// COMPLETE state; migration 032 holds both Jago sources after 031 briefly activated TRANSFER; legacy
-// rows keep bank_id NULL.
-func TestUpgradeFrom029KeepsLegacyCoverageSafeAndHoldsJagoSources(t *testing.T) {
+// COMPLETE state. The two Jago sources become available, and legacy rows keep bank_id NULL.
+func TestUpgradeFrom029KeepsLegacyCoverageSafeAndActivatesJagoSources(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "pam.db")
 	raw, err := sql.Open("sqlite", "file:"+path)
@@ -98,8 +97,8 @@ func TestUpgradeFrom029KeepsLegacyCoverageSafeAndHoldsJagoSources(t *testing.T) 
 	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations`).Scan(&count); err != nil {
 		t.Fatal(err)
 	}
-	if count != 33 {
-		t.Fatalf("upgraded migrations = %d, want 33", count)
+	if count != 34 {
+		t.Fatalf("upgraded migrations = %d, want 34", count)
 	}
 	var jobBankRows int
 	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM import_job_banks
@@ -121,7 +120,7 @@ func TestUpgradeFrom029KeepsLegacyCoverageSafeAndHoldsJagoSources(t *testing.T) 
 			bankID, methodCode, amount)
 	}
 
-	assertJagoSourcesHeld(t, db)
+	assertJagoSourcesActive(t, db)
 
 	data := New(db, make([]byte, 32), 1)
 	// The legacy COMPLETE job has no per-bank row: both banks must report manual coverage rather
@@ -157,10 +156,10 @@ func TestUpgradeFrom029KeepsLegacyCoverageSafeAndHoldsJagoSources(t *testing.T) 
 	if err := db2.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations`).Scan(&after); err != nil {
 		t.Fatal(err)
 	}
-	if after != 33 {
-		t.Fatalf("second boot migrations = %d, want 33", after)
+	if after != 34 {
+		t.Fatalf("second boot migrations = %d, want 34", after)
 	}
-	assertJagoSourcesHeld(t, db2)
+	assertJagoSourcesActive(t, db2)
 	var bankIDAfter, methodCodeAfter sql.NullString
 	var amountAfter int64
 	if err := db2.QueryRowContext(ctx, `SELECT bank_id, method_code, amount_minor
@@ -197,19 +196,18 @@ func readImportSource(t *testing.T, db *sql.DB, id string) importSourceState {
 	return state
 }
 
-// assertJagoSourcesHeld pins the post-032 state: both Jago sources exist with their audited
-// template identity, are inactive, carry no activation timestamp, and point at the hold evidence.
-func assertJagoSourcesHeld(t *testing.T, db *sql.DB) {
+// assertJagoSourcesActive verifies the audited source identities and activation metadata.
+func assertJagoSourcesActive(t *testing.T, db *sql.DB) {
 	t.Helper()
 	for _, want := range []struct {
 		id, method, anchor string
 	}{
-		{"src_jago_transfer", "TRANSFER", "DATA_FOLLOWUP_2026-12-03.md#jago-transfer-hold"},
-		{"src_jago_qris", "QRIS", "DATA_FOLLOWUP_2026-12-03.md#jago-qris-hold"},
+		{"src_jago_transfer", "TRANSFER", "LIVE_CLOSURE_2026-12-03.md#32-transfer-november-2026"},
+		{"src_jago_qris", "QRIS", "LIVE_CLOSURE_2026-12-03.md#31-qris-desember-2026"},
 	} {
 		state := readImportSource(t, db, want.id)
-		if state.Active != 0 || state.ActivatedAt.Valid {
-			t.Fatalf("%s active=%d activatedAt=%v, want inactive with NULL activation",
+		if state.Active != 1 || !state.ActivatedAt.Valid {
+			t.Fatalf("%s active=%d activatedAt=%v, want active with timestamp",
 				want.id, state.Active, state.ActivatedAt)
 		}
 		if state.CatalogID != "bank_jago" || state.MethodCode != want.method ||
@@ -221,4 +219,30 @@ func assertJagoSourcesHeld(t *testing.T, db *sql.DB) {
 			t.Fatalf("%s evidence ref = %q, want %s", want.id, state.EvidenceRef, want.anchor)
 		}
 	}
+}
+
+func TestUpgradeFrom033ActivatesAuditedJagoSources(t *testing.T) {
+	ctx := context.Background()
+	dsn := "file:" + filepath.Join(t.TempDir(), "pam.db")
+	raw, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer raw.Close()
+	applyMigrationsThrough(t, raw, 33)
+	for _, id := range []string{"src_jago_qris", "src_jago_transfer"} {
+		if state := readImportSource(t, raw, id); state.Active != 0 || state.ActivatedAt.Valid {
+			t.Fatalf("before upgrade, source %s must be held", id)
+		}
+	}
+	if err := raw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db, err := Open(ctx, config.Database{URL: dsn})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	assertJagoSourcesActive(t, db)
+	assertNoForeignKeyViolations(t, db)
 }

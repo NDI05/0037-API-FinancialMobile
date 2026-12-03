@@ -73,9 +73,9 @@ func TestBankCatalogSearchCaseInsensitiveAndImportSupport(t *testing.T) {
 	if len(items) != 1 || items[0].ID != "bank_jago" {
 		t.Fatalf("jago search = %#v", items)
 	}
-	if !items[0].ImportSupport.Manual || items[0].ImportSupport.QRIS ||
-		items[0].ImportSupport.Transfer || items[0].ImportSupport.BIFast {
-		t.Fatalf("jago support must be manual only with both email methods held: %#v",
+	if !items[0].ImportSupport.Manual || !items[0].ImportSupport.QRIS ||
+		!items[0].ImportSupport.Transfer || items[0].ImportSupport.BIFast {
+		t.Fatalf("jago support must include manual, QRIS, and transfer: %#v",
 			items[0].ImportSupport)
 	}
 

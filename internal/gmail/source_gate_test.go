@@ -292,9 +292,9 @@ func TestSourceGateRejectsInactiveSourceAndUnselectedBank(t *testing.T) {
 			t.Fatal(err)
 		}
 		setFixtureDomains(t, f.Store, "bank_jago", "jago.com.example")
-		// Migration 031 activates the audited Jago TRANSFER variant. This subtest is about the
-		// inactive-source rejection path, so hold every Jago source explicitly.
+		// Hold both sources to exercise the inactive-source rejection path.
 		setJagoSourceActive(t, f, store.MethodTransfer, false)
+		setJagoSourceActive(t, f, store.MethodQRIS, false)
 		candidate := candidateForRaw(t, f, loadV03FixtureRaw(t, "jago-payment.eml"), "jago-pay")
 		if candidate.Status != "UNRESOLVED" || candidate.Reason != ReasonInactiveSource {
 			t.Fatalf("inactive Jago = %+v", candidate)
@@ -431,9 +431,9 @@ func TestNoEligibleSourceDoesNotScan(t *testing.T) {
 				store.BankSelection{CatalogID: "bank_jago"}); err != nil {
 				t.Fatal(err)
 			}
-			// The audited transfer source is active by default after migration 031. This case
-			// needs a deliberately inactive Jago so the scan must not start.
+			// Hold both sources to verify that the scan does not start.
 			setJagoSourceActive(t, f, store.MethodTransfer, false)
+			setJagoSourceActive(t, f, store.MethodQRIS, false)
 		}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -471,6 +471,7 @@ func TestBackfillAndDeltaShareTheSourceGate(t *testing.T) {
 	// Keep both Jago sources inactive: this test proves backfill and delta share the same source
 	// gate, not the Jago template semantics.
 	setJagoSourceActive(t, f, store.MethodTransfer, false)
+	setJagoSourceActive(t, f, store.MethodQRIS, false)
 	jagoRaw := loadV03FixtureRaw(t, "jago-payment.eml")
 
 	f.Provider.Pages = []MessageList{{Messages: []MessageRef{{ID: "jago-b"}}}}
@@ -713,7 +714,7 @@ func setJagoSourceActive(t *testing.T, f *syncFixture, method string, active boo
 func TestSourceGateImportsJagoTransferWhenActiveSourceAndSenderMatch(t *testing.T) {
 	f, connection := newActiveJagoFixture(t)
 	selectJagoBank(t, f)
-	setJagoSourceActive(t, f, store.MethodTransfer, true)
+	setFixtureDomains(t, f.Store, "bank_jago", "jago.com.example")
 
 	candidate := candidateForRaw(t, f, loadV03FixtureRaw(t, "jago-transfer-outgoing-candidate.eml"),
 		"synthetic-jago-transfer-import")
@@ -761,8 +762,7 @@ func TestSourceGateImportsJagoTransferWhenActiveSourceAndSenderMatch(t *testing.
 func TestSourceGateImportsJagoQRISWhenActiveSourceAndSenderMatch(t *testing.T) {
 	f, connection := newActiveJagoFixture(t)
 	selectJagoBank(t, f)
-	// Test-only activation: migration 032 keeps the shared seed inactive.
-	setJagoSourceActive(t, f, store.MethodQRIS, true)
+	setFixtureDomains(t, f.Store, "bank_jago", "jago.com.example")
 	const messageID = "synthetic-jago-qris"
 	candidate := candidateForRaw(t, f, loadV03FixtureRaw(t, "jago-qris-success.eml"), messageID)
 	if candidate.Status != "PARSED" {

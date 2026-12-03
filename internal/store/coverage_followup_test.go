@@ -201,10 +201,8 @@ func TestAllBankCoverageIgnoresIncrementalDelta(t *testing.T) {
 	}
 }
 
-// Migration 032 holds both Jago sources after 031 briefly activated TRANSFER. A fresh install must
-// never advertise Jago as import-capable until live OAuth/mailbox proof and owner authorization
-// exist; QRIS stays held for the separate unproven-status reason.
-func TestJagoSourcesAreHeldAfterMigration032(t *testing.T) {
+// A fresh install must expose the two audited Jago methods after migration 034.
+func TestJagoSourcesAreActiveAfterMigration034(t *testing.T) {
 	s, _ := newSSOStore(t)
-	assertJagoSourcesHeld(t, s.DB)
+	assertJagoSourcesActive(t, s.DB)
 }
