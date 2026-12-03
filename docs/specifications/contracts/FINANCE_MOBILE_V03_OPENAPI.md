@@ -1,11 +1,11 @@
 # Finance Mobile v0.3 — OpenAPI dan Swagger UI
 
-**Tanggal:** 3 Desember 2026 WIB
+**Tanggal:** 4 Desember 2026 WIB
 Kontrak runtime v0.3 diperiksa pada branch `feat/finance-mobile-v03` di kandidat fungsional
 `4c776dc`, lalu diverifikasi ulang pada branch `feat/finance-mobile-live-closure` di SHA kode
-`4a2f8718cb13f27013699d6eb7bef33b17cb9aa3`. Host uji tersedia secara lokal dan host UAT; bukti
-final ada di
-[`FINAL_VALIDATION_4c776dc_2026-12-03.md`](../../reports/evidence/FINAL_VALIDATION_4c776dc_2026-12-03.md)
+final `9ee246a82536f10957e72f376885d09e923ebe4c` (runtime `003b924`; commit terakhir hanya
+menambah tes rescan Agustus). Host uji tersedia secara lokal dan host UAT; bukti final ada di
+[`QA_RELEASE_READINESS_2026-12-04.md`](../../reports/evidence/QA_RELEASE_READINESS_2026-12-04.md)
 dan [`LIVE_CLOSURE_2026-12-03.md`](../../reports/evidence/LIVE_CLOSURE_2026-12-03.md).
 
 ## Lokasi
@@ -22,14 +22,15 @@ Spesifikasi di-embed ke binary dengan `//go:embed openapi.json`, sehingga dokume
 
 ## Membuka Swagger dan menguji backend
 
-Server uji final pada 3 Desember 2026 menggunakan `http://127.0.0.1:18097` (salinan SQLite
-kandidat `4c776dc`). `/healthz`, `/readyz`, `/docs`, dan `/openapi.json` merespons HTTP 200 saat
-diperiksa. Untuk mengirim request ke instance ini, atur base URL klien HTTP ke
-`http://127.0.0.1:18097`. Kontrak OpenAPI memakai URL relatif `/`. Tombol
-**Try it out** mengikuti host dan port instance yang menyajikan Swagger.
+Server uji final pada 4 Desember 2026 menggunakan `http://127.0.0.1:18123` (binary final
+`28959f24dfe51af00f16373eee683b04956f4f22f5a7352aa0b6d63d8e6606bf` pada salinan schema 35).
+`/healthz`, `/readyz`, `/docs`, dan `/openapi.json` merespons HTTP 200 saat diperiksa. Untuk
+mengirim request ke instance ini, atur base URL klien HTTP ke `http://127.0.0.1:18123`. Kontrak
+OpenAPI memakai URL relatif `/`. Tombol **Try it out** mengikuti host dan port instance yang
+menyajikan Swagger.
 
 ```bash
-api_base=http://127.0.0.1:18097
+api_base=http://127.0.0.1:18123
 curl -fsS "$api_base/readyz"
 curl -fsS "$api_base/openapi.json" -o /tmp/finance-mobile-openapi.json
 ```
@@ -133,11 +134,11 @@ hasil transaksi setelah worker berjalan.
 | OAuth Gmail | Koneksi `18090` `ACTIVE`/`idle` tanpa reauth; private matching Jago memakai mailbox live yang sama. |
 | Mandiri QRIS | Backfill dan replay pernah lulus pada Gmail live. Uji terbaru membutuhkan consent ulang. |
 | Mandiri BI-FAST dan BRI QRIS/TRANSFER/BI_FAST | Impor dan replay lulus dengan fixture. Uji mailbox live masih terbuka. |
-| Jago QRIS | 8 baris Desember 2026 (total agregat 129.550.000 minor), replay 18/0/8/10, private matching 8/8. Tip positif belum terbukti; source tetap `active=0`. |
-| Jago TRANSFER | 16 baris November 2026 (total agregat 930.511.900 minor), replay 87/0/16/71, private matching 16/16, OI-25 dan pengecualian PASS. Sumber berstatus `active=0` saat pengujian baseline. |
+| Jago QRIS | 8 baris Desember 2026 (total agregat 129.550.000 minor), replay 18/0/8/10, private matching 8/8. Migrasi `034` mengaktifkan source pada kandidat (`active=1`). Tip positif ditolak sebagai `UNRESOLVED`/`FeeTotalMismatch`, nominal 0; bukti total debit live belum tersedia. |
+| Jago TRANSFER | 16 baris November 2026 (total agregat 930.511.900 minor), replay 87/0/16/71, private matching 16/16, OI-25 dan pengecualian PASS. Migrasi `034` mengaktifkan source pada kandidat (`active=1`). |
 | DELTA | Tiga job baru `0/0/0/0` `COMPLETE` dalam 31 menit observasi; 971 transaksi tetap. Impor dari email bank asli belum terbukti (siklus kosong). |
-| FCM | Pengiriman live dari fixture Gmail sintetis: 3 event `DELTA`, 3 delivery `SENT` dengan provider ref, notifikasi generik tampil di channel `pam_transaction_new`. Replay, restart, retry, dan klaim paralel PASS. Pemicu email bank asli belum terbukti. |
-| Host UAT | `https://pam-70-153-86-163.sslip.io` masih menjalankan `24d22ec`; health/readiness/OpenAPI/docs 200 dan OpenAPI identik dengan repo. Kode closure belum dideploy. |
+| FCM | Pengiriman live dari fixture Gmail sintetis: 3 event `DELTA`, 3 delivery `SENT` dengan provider ref, notifikasi generik tampil di channel `pam_transaction_new`. Replay, restart, retry, dan klaim paralel PASS. Pemicu email bank asli belum terbukti. Host UAT belum mengaktifkan FCM (`FCM_ENABLED`, kredensial pengirim, registrasi perangkat). |
+| Host UAT | `https://pam-70-153-86-163.sslip.io` masih menjalankan `24d22ec`; health/readiness/OpenAPI/docs 200 dan OpenAPI identik dengan repo. Dua koneksi Gmail host `ACTIVE` dengan `needs_reauth`; FCM host belum aktif. Kode closure belum dideploy. |
 
 Kontrak terperinci tersedia di [Google SSO](GOOGLE_SSO_CONTRACT.md),
 [Bank dan onboarding](BANK_ONBOARDING_CONTRACT.md), serta [Gmail API](GMAIL_API_CONTRACT.md).
@@ -156,9 +157,9 @@ dan [bukti Gmail live sebelumnya](../../reports/evidence/LIVE_VALIDATION_V03_202
 | List transaksi/kategori/katalog mendokumentasikan `limit` + `cursor` | PASS |
 | `/openapi.json` mengembalikan JSON 3.0.3 | PASS |
 | `/docs` memuat Swagger UI dan memanggil `/openapi.json` | PASS; 61 operasi dirender di browser |
-| 3 test OpenAPI pada `4a2f871` | PASS |
-| Smoke runtime `18099`: `/healthz`, `/readyz`, `/openapi.json`, `/docs` | 200 pada keempat endpoint |
-| Hash OpenAPI repo vs served pada `4a2f871` | Identik — `8c47632b837b7fc79fdff11b30ebf575e82385826e413762fd10f3e850001739` |
+| 3 test OpenAPI pada `9ee246a` | PASS |
+| Smoke binary final `18123`: `/healthz`, `/readyz`, `/openapi.json`, `/docs` | 200 pada keempat endpoint |
+| Hash OpenAPI repo vs served pada `9ee246a` | Identik — `8c47632b837b7fc79fdff11b30ebf575e82385826e413762fd10f3e850001739` |
 
 Peringatan Redocly tidak mengubah kontrak: lisensi, deskripsi tag, server lokal, dan beberapa operasi health/internal yang memang tidak punya 4xx/2xx umum. Peringatan tersebut dicatat agar tidak diklaim sebagai validasi sempurna.
 
