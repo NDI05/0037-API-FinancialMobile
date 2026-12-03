@@ -288,3 +288,88 @@ func setJagoSourceEnabled(t *testing.T, f *syncFixture, active bool) {
 		t.Fatal(err)
 	}
 }
+
+// The bank rescan must reach the oldest retained month, not just the newest gap. An account whose
+// rolling window completed before Jago was activated can still have an August gap; once the newer
+// months are covered, the scheduler must open one Jago-only scan for August and leave Mandiri's
+// coverage untouched.
+func TestBankRescanReachesOldestRetainedMonth(t *testing.T) {
+	ctx := context.Background()
+	f, jagoID, mandiriID := seedLateBankActivation(t, 0)
+	// seedLateBankActivation leaves November as the gap and seeds every other month for Jago.
+	// Cover November and remove August so the only remaining gap is the oldest retained month.
+	seedGmailCoverage(t, f, "2026-11", jagoID, "EMPTY")
+	if _, err := f.Store.DB.ExecContext(ctx, `DELETE FROM import_job_banks
+		WHERE owner_id = ? AND bank_id = ?
+		  AND job_id IN (SELECT id FROM import_jobs WHERE owner_id = ? AND month_id = '2026-08')`,
+		f.Owner, jagoID, f.Owner); err != nil {
+		t.Fatal(err)
+	}
+
+	f.Provider.Pages = []MessageList{{Messages: []MessageRef{{ID: "jago-august-transfer"}}}}
+	f.Provider.RawByID = map[string]RawMessage{
+		"jago-august-transfer": {ID: "jago-august-transfer",
+			Raw: bytes.ReplaceAll(loadV03FixtureRaw(t, "jago-transfer-thank-you-opening.eml"),
+				[]byte("30 November 2026"), []byte("20 August 2026"))},
+	}
+	if _, err := f.Service.RunOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.Provider.ListQueries) != 1 {
+		t.Fatalf("list calls = %d, want 1: %#v", len(f.Provider.ListQueries), f.Provider.ListQueries)
+	}
+	if query := f.Provider.ListQueries[0]; !strings.Contains(query, "from:jago.com.example") ||
+		strings.Contains(query, "bankmandiri.co.id.example") {
+		t.Fatalf("August rescan query is not Jago-only: %q", query)
+	}
+	if got := f.transactionCount(t); got != 1 {
+		t.Fatalf("transactions after August rescan = %d, want 1", got)
+	}
+	var monthID string
+	if err := f.Store.DB.QueryRowContext(ctx, `SELECT month_id FROM transactions
+		WHERE owner_id = ?`, f.Owner).Scan(&monthID); err != nil {
+		t.Fatal(err)
+	}
+	if monthID != "2026-08" {
+		t.Fatalf("rescanned transaction month = %s, want 2026-08", monthID)
+	}
+	var jobs int
+	if err := f.Store.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM gmail_sync_jobs
+		WHERE owner_id = ? AND kind = 'BACKFILL' AND month_id = '2026-08' AND bank_id = ?
+		  AND state = 'COMPLETE'`, f.Owner, jagoID).Scan(&jobs); err != nil {
+		t.Fatal(err)
+	}
+	if jobs != 1 {
+		t.Fatalf("August Jago jobs = %d, want 1", jobs)
+	}
+	var tracked int
+	if err := f.Store.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM import_job_banks jb
+		JOIN import_jobs j ON j.owner_id = jb.owner_id AND j.id = jb.job_id
+		WHERE jb.owner_id = ? AND j.month_id = '2026-08' AND jb.bank_id = ?`,
+		f.Owner, jagoID).Scan(&tracked); err != nil {
+		t.Fatal(err)
+	}
+	if tracked != 1 {
+		t.Fatalf("August import job tracked %d Jago rows, want 1", tracked)
+	}
+	var mandiriState string
+	if err := f.Store.DB.QueryRowContext(ctx, `SELECT jb.state FROM import_job_banks jb
+		JOIN import_jobs j ON j.owner_id = jb.owner_id AND j.id = jb.job_id
+		WHERE jb.owner_id = ? AND j.month_id = '2026-08' AND jb.bank_id = ?
+		ORDER BY j.started_at DESC, j.rowid DESC LIMIT 1`,
+		f.Owner, mandiriID).Scan(&mandiriState); err != nil {
+		t.Fatal(err)
+	}
+	if mandiriState != "COMPLETE" {
+		t.Fatalf("Mandiri August job state = %s, want COMPLETE", mandiriState)
+	}
+
+	before := f.Provider.ListCalls
+	if _, err := f.Service.RunOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if f.Provider.ListCalls != before || f.transactionCount(t) != 1 {
+		t.Fatalf("replay scanned again: calls %d -> %d, transactions %d",
+			before, f.Provider.ListCalls, f.transactionCount(t))
+	}
+}
