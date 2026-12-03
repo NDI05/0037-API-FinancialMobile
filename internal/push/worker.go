@@ -153,13 +153,16 @@ func (w *Worker) Drain(ctx context.Context) (DrainResult, error) {
 }
 
 // NotificationForCount is the locked-screen contract: one row may say "new transaction", several
-// rows may say only the count. It never receives a transaction, amount or merchant.
+// rows may say only the count. It never receives a transaction, amount or merchant. The copy must
+// match the Android strings used for a local foreground notification so the system tray and the
+// in-app surface read the same in background and foreground.
 func NotificationForCount(txCount int) Notification {
 	if txCount <= 1 {
-		return Notification{Title: "Transaksi baru tercatat", Body: "Transaksi baru tercatat."}
+		return Notification{Title: "Transaksi baru tercatat",
+			Body: "Buka Finance Mobile untuk melihat detail"}
 	}
-	return Notification{Title: "Transaksi baru tercatat",
-		Body: fmt.Sprintf("%d transaksi baru tercatat.", txCount)}
+	return Notification{Title: fmt.Sprintf("%d transaksi baru tercatat", txCount),
+		Body: "Buka Finance Mobile untuk melihat transaksi"}
 }
 
 func retryBackoff(attempts int) time.Duration {

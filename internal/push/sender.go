@@ -230,6 +230,10 @@ func (s *FCMSender) Send(ctx context.Context, token string,
 					// Must match TransactionNotifications.CHANNEL_ID in the Android app;
 					// otherwise a background notification has no channel to post to.
 					"channel_id": "pam_transaction_new",
+					// The system tray renders notification payloads while the app is backgrounded
+					// or closed. This action is handled by MainActivity and routes to the safe
+					// Transaksi list after the session/owner checks (FR-106).
+					"click_action": "com.pam.recap.action.OPEN_TRANSACTIONS",
 				},
 			},
 		},

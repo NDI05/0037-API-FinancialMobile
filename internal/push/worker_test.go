@@ -90,8 +90,9 @@ func TestDrainSendsCountOnlyNotification(t *testing.T) {
 		t.Fatalf("sender = %+v tokens=%v", sender.notifications, sender.tokens)
 	}
 	notification := sender.notifications[0]
-	if notification.Body != "3 transaksi baru tercatat." {
-		t.Fatalf("body = %q", notification.Body)
+	if notification.Title != "3 transaksi baru tercatat" ||
+		notification.Body != "Buka Finance Mobile untuk melihat transaksi" {
+		t.Fatalf("notification = %+v", notification)
 	}
 	for _, forbidden := range []string{"Rp", "100.000", "Merchant", "@"} {
 		if strings.Contains(notification.Title+notification.Body, forbidden) {
@@ -184,10 +185,12 @@ func TestDrainSkipsDeliveryAlreadyClaimedByAnotherWorker(t *testing.T) {
 }
 
 func TestNotificationForCountNeverCarriesFinancialDetail(t *testing.T) {
-	if got := NotificationForCount(1); got.Body != "Transaksi baru tercatat." {
-		t.Fatalf("single body = %q", got.Body)
+	if got := NotificationForCount(1); got.Title != "Transaksi baru tercatat" ||
+		got.Body != "Buka Finance Mobile untuk melihat detail" {
+		t.Fatalf("single = %+v", got)
 	}
-	if got := NotificationForCount(7); got.Body != "7 transaksi baru tercatat." {
-		t.Fatalf("multi body = %q", got.Body)
+	if got := NotificationForCount(7); got.Title != "7 transaksi baru tercatat" ||
+		got.Body != "Buka Finance Mobile untuk melihat transaksi" {
+		t.Fatalf("multi = %+v", got)
 	}
 }
