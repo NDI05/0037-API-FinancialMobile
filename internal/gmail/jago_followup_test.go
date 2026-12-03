@@ -268,6 +268,17 @@ func TestJagoCompletionMatcherAnchorsToTemplateLine(t *testing.T) {
 			"Hi Contoh, you have transferred some money to Penerima Contoh. Here are the details:",
 			true,
 		},
+		{
+			"thank-you opening sentence",
+			"Thank you for trusting Jago! You have transferred some money and here are the details:",
+			true,
+		},
+		{
+			"thank-you opening with recipient",
+			"Thank you for trusting Jago! You have transferred some money to Penerima Contoh " +
+				"and here are the details:",
+			true,
+		},
 		{"halo greeting", "Halo Budi, you have transferred some money.", true},
 		{"bare greeting", "Halo, you have transferred some money.", true},
 		{
@@ -290,6 +301,22 @@ func TestJagoCompletionMatcherAnchorsToTemplateLine(t *testing.T) {
 			"This email confirms that you have transferred some money.",
 			false,
 		},
+		{
+			"different gratitude opening",
+			"Thanks for trusting Jago! You have transferred some money and here are the details:",
+			false,
+		},
+		{
+			"gratitude after prose",
+			"Good news! Thank you for trusting Jago! You have transferred some money.",
+			false,
+		},
+		{
+			"wrong thank-you continuation",
+			"Thank you for trusting Jago! You have transferred some money and here are the next steps:",
+			false,
+		},
+		{"gratitude without completion", "Thank you for trusting Jago!", false},
 		{
 			"footer sentence",
 			"Need help? This email confirms that you have transferred some money to a recipient.",
@@ -327,6 +354,82 @@ func TestJagoOpeningSentenceCompletionParses(t *testing.T) {
 	}
 	if want := time.Date(2026, 11, 30, 16, 47, 0, 0, jakarta); !parsed.EventAt.Equal(want) {
 		t.Fatalf("eventAt = %s, want %s", parsed.EventAt, want)
+	}
+}
+
+func TestJagoThankYouOpeningParses(t *testing.T) {
+	body := "Thank you for trusting Jago! " + jagoTransferComplete +
+		" and here are the details:\nTransaction Summary\nFrom\nKantong Contoh\nTo\n" +
+		"Penerima Contoh\nAmount\nRp75.000\nTransaction Date\n30 November 2026 16:47 WIB"
+	parsed := ParseJagoNotification(syntheticJagoMessage(t, "You have made a transfer", body))
+	if parsed.Status != "PARSED" || parsed.Reason != "" {
+		t.Fatalf("status/reason = %s/%s, want PARSED", parsed.Status, parsed.Reason)
+	}
+	if parsed.MethodCode != store.MethodTransfer || parsed.Direction != "DEBIT" {
+		t.Fatalf("method/direction = %q/%q", parsed.MethodCode, parsed.Direction)
+	}
+	if parsed.AmountMinor != 7_500_000 || parsed.MerchantLabel != "Penerima Contoh" {
+		t.Fatalf("amount/merchant = %d/%q", parsed.AmountMinor, parsed.MerchantLabel)
+	}
+	if want := time.Date(2026, 11, 30, 16, 47, 0, 0, jakarta); !parsed.EventAt.Equal(want) {
+		t.Fatalf("eventAt = %s, want %s", parsed.EventAt, want)
+	}
+}
+
+func TestJagoThankYouOpeningCountsStackedFeeOnceAtTotal(t *testing.T) {
+	body := "Thank you for trusting Jago! " + jagoTransferComplete +
+		" and here are the details:\nTransaction Summary\nFrom\nKantong Contoh\nTo\n" +
+		"Penerima Contoh\nAmount\nRp100.000\nBiaya\nRp2.500\nTotal\nRp102.500\n" +
+		"Transaction Date\n30 November 2026 16:47 WIB"
+	parsed := ParseJagoNotification(syntheticJagoMessage(t, "You have made a transfer", body))
+	if parsed.Status != "PARSED" || parsed.Reason != "" {
+		t.Fatalf("status/reason = %s/%s, want PARSED", parsed.Status, parsed.Reason)
+	}
+	if parsed.AmountMinor != 10_000_000 || parsed.FeeMinor != 250_000 ||
+		parsed.TotalMinor != 10_250_000 {
+		t.Fatalf("principal/fee/total = %d/%d/%d, want 10000000/250000/10250000",
+			parsed.AmountMinor, parsed.FeeMinor, parsed.TotalMinor)
+	}
+	if parsed.ImportAmountMinor() != 10_250_000 {
+		t.Fatalf("import amount = %d, want 10250000", parsed.ImportAmountMinor())
+	}
+}
+
+func TestJagoCompletionOutsideOpeningBlockStaysHeld(t *testing.T) {
+	table := "Transaction Summary\nFrom Kantong Contoh\nTo Penerima Contoh\n" +
+		"Amount Rp75.000\nTransaction Date 30 November 2026 16:47 WIB"
+	cases := []struct {
+		name string
+		body string
+	}{
+		{
+			name: "standalone phrase in footer",
+			body: table + "\n" + jagoTransferComplete,
+		},
+		{
+			name: "thank-you sentence in footer",
+			body: table + "\nThank you for trusting Jago! " + jagoTransferComplete +
+				" and here are the details:",
+		},
+		{
+			name: "standalone phrase before prose and table",
+			body: jagoTransferComplete + "\nTransaction Summary\nNeed help? Read the guide.\n" +
+				"From Kantong Contoh\nTo Penerima Contoh\nAmount Rp75.000\n" +
+				"Transaction Date 30 November 2026 16:47 WIB",
+		},
+	}
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			parsed := ParseJagoNotification(syntheticJagoMessage(t,
+				"You have made a transfer", test.body))
+			if parsed.Status != "UNRESOLVED" || parsed.Reason != ReasonStatusUnproven {
+				t.Fatalf("status/reason = %s/%s, want UNRESOLVED/%s",
+					parsed.Status, parsed.Reason, ReasonStatusUnproven)
+			}
+			if parsed.MethodCode != store.MethodTransfer {
+				t.Fatalf("method = %q, want %q", parsed.MethodCode, store.MethodTransfer)
+			}
+		})
 	}
 }
 

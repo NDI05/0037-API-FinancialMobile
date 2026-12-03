@@ -41,18 +41,29 @@ const (
 
 // jagoCompletionLinePattern is the template-scoped success matcher for the audited transfer
 // completion sentence. It anchors at the start of one normalized line and accepts only:
-//   - an optional short greeting that ends with a comma (for example "Hi Contoh,"),
+//   - an optional short greeting that ends with a comma (for example "Hi Contoh,"), or the exact
+//     gratitude opening audited on 3 December 2026 ("Thank you for trusting Jago!"),
 //   - the exact completion phrase at a token boundary,
 //   - an optional recipient clause ("to ..."),
-//   - an optional sentence end plus one bounded trailing detail ("Here are the details:").
+//   - either a sentence end plus one bounded trailing detail, or the exact audited continuation
+//     ("and here are the details:").
 //
-// Arbitrary prose before the phrase, a footer sentence, and a phrase embedded in a longer token
-// never match. The line is already sanitized and whitespace-collapsed by NormalizeLines.
+// Arbitrary prose before the phrase, a footer sentence, a different gratitude sentence, and a
+// phrase embedded in a longer token never match. Matching the line pattern alone is not success:
+// jagoCompletionLine also requires the transaction table to follow the line, so the same sentence
+// printed in a footer or other out-of-context block stays held. The line is already sanitized and
+// whitespace-collapsed by NormalizeLines.
 var jagoCompletionLinePattern = regexp.MustCompile(`(?i)^` +
-	`(?:(?:hi|halo|hai|hello|dear)\b[^,!?]{0,64},\s*)?` +
+	`(?:` +
+	`(?:hi|halo|hai|hello|dear)\b[^,!?]{0,64},\s*` +
+	`|thank\s+you\s+for\s+trusting\s+jago!\s+` +
+	`)?` +
 	regexp.QuoteMeta(jagoTransferComplete) +
 	`(?:\s+to\s+[^.!?]{1,120})?` +
-	`(?:[.!?](?:\s+[^.!?]{1,120}[.!?]?)?)?$`)
+	`(?:` +
+	`[.!?](?:\s+[^.!?]{1,120}[.!?]?)?` +
+	`|\s+and\s+here\s+are\s+the\s+details\s*:?` +
+	`)?$`)
 
 func ParseJagoNotification(decoded DecodedMessage) ParsedNotification {
 	lines := NormalizeLines(decoded.Subject + "\n" + decoded.Text)
@@ -189,7 +200,7 @@ func parseJagoFields(result *ParsedNotification, lines []string) string {
 		reason = ReasonAmountAmbiguous
 	case len(amounts) == 1:
 		result.AmountMinor = amounts[0]
-		fee, total, amountReason := auditAmounts(lines, result.AmountMinor)
+		fee, total, amountReason := auditAmounts(jagoAmountLines(lines), result.AmountMinor)
 		if amountReason != "" {
 			reason = amountReason
 		} else {
@@ -222,17 +233,101 @@ func jagoTemplateLine(lines []string, marker string) bool {
 	return false
 }
 
-// jagoCompletionLine returns the normalized line that carries the audited completion sentence.
-// Matching one anchored line (not the whole body) is what keeps a footer mention from proving
-// success.
+// jagoCompletionLine returns the normalized line that carries the audited completion sentence and
+// is followed by the transaction table. Matching one anchored line (not the whole body) plus the
+// opening table block is what keeps a footer mention or an isolated sentence from proving success.
 func jagoCompletionLine(lines []string) (string, bool) {
-	for _, line := range lines {
+	for i, line := range lines {
 		trimmed := strings.TrimSpace(line)
-		if jagoCompletionLinePattern.MatchString(trimmed) {
+		if jagoCompletionLinePattern.MatchString(trimmed) &&
+			jagoOpeningTable(lines[i+1:]) {
 			return trimmed, true
 		}
 	}
 	return "", false
+}
+
+// jagoCompletionTableWindow bounds how far below the completion sentence the table may start. The
+// audited template needs nine lines; sixteen leaves room for extra table rows without letting a
+// footer phrase reach an unrelated table far below it.
+const jagoCompletionTableWindow = 16
+
+// jagoOpeningTable reports whether the lines immediately below the completion sentence are the
+// transaction table. The first non-empty line must be a table label (or the summary heading
+// followed by one), and both Amount and Transaction Date must appear inside the bounded window. A
+// standalone completion line followed by prose, or a footer sentence after the table, therefore
+// cannot prove success.
+func jagoOpeningTable(after []string) bool {
+	limit := len(after)
+	if limit > jagoCompletionTableWindow {
+		limit = jagoCompletionTableWindow
+	}
+	first, second := "", ""
+	seen := 0
+	hasAmount, hasDate := false, false
+	for _, line := range after[:limit] {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" {
+			continue
+		}
+		seen++
+		switch seen {
+		case 1:
+			first = trimmed
+		case 2:
+			second = trimmed
+		}
+		if jagoLineHasLabel(trimmed, "amount") {
+			hasAmount = true
+		}
+		if jagoLineHasLabel(trimmed, "transaction date") || jagoLineHasLabel(trimmed, "date") {
+			hasDate = true
+		}
+	}
+	if first == "" {
+		return false
+	}
+	start := first
+	if strings.EqualFold(strings.TrimRight(first, " :-\t"), "transaction summary") {
+		start = second
+	}
+	return jagoLabelLine(start) && hasAmount && hasDate
+}
+
+// jagoTableLabels is the closed set of field labels used by the audited Jago templates. A stacked
+// table puts a label on one line and its value on the next, so the reader must recognize a label
+// line to avoid taking the next label as the previous field's value.
+var jagoTableLabels = []string{
+	"transaction summary", "transaction id", "transaction date", "date",
+	"from", "to", "penerima", "recipient", "amount", "biaya", "biaya transfer",
+	"fee", "total", "total transaksi", "status", "reference", "no. referensi",
+	"nomor referensi", "source", "destination", "sumber dana", "metode",
+}
+
+// jagoLabelLine reports whether one line begins a known table label. The label must stand alone or
+// be followed by a value boundary, so "Total Transaksi" is a label while "Kantong Contoh" is not.
+func jagoLabelLine(line string) bool {
+	lower := strings.ToLower(strings.TrimSpace(line))
+	for _, label := range jagoTableLabels {
+		if !strings.HasPrefix(lower, label) {
+			continue
+		}
+		rest := lower[len(label):]
+		if rest == "" || strings.ContainsRune(" :-\t", rune(rest[0])) {
+			return true
+		}
+	}
+	return false
+}
+
+// jagoLineHasLabel reports whether one line starts with a specific label at a value boundary.
+func jagoLineHasLabel(line, label string) bool {
+	lower := strings.ToLower(strings.TrimSpace(line))
+	if !strings.HasPrefix(lower, label) {
+		return false
+	}
+	rest := lower[len(label):]
+	return rest == "" || strings.ContainsRune(" :-\t", rune(rest[0]))
 }
 
 // jagoTableValue is the Jago-local label reader. It requires a label boundary so the short "To"
@@ -247,7 +342,34 @@ func jagoTableValue(lines []string, labels ...string) (string, bool) {
 
 // jagoTableValues returns every value for the labels. It exists so duplicate fields can be audited
 // for ambiguity; callers that need one value use jagoTableValue, which keeps the first.
+//
+// Both audited layouts are read, but not mixed: the real 3 December 2026 form puts a label alone on
+// one line and the value on the next, while the older fixtures put "Label value" on one line. A
+// stacked label wins when present, so a recipient literally named "Penerima Contoh" is read as the
+// value after "To", not as a second "penerima" label.
 func jagoTableValues(lines []string, labels ...string) []string {
+	if values := jagoStackedValues(lines, labels...); len(values) > 0 {
+		return values
+	}
+	return jagoInlineValues(lines, labels...)
+}
+
+// jagoStackedValues reads standalone label lines and the next non-label line.
+func jagoStackedValues(lines []string, labels ...string) []string {
+	values := make([]string, 0, 1)
+	for i, line := range lines {
+		if !jagoStandaloneLabelLine(line, labels...) {
+			continue
+		}
+		if value := jagoStackedValue(lines, i+1); value != "" {
+			values = append(values, value)
+		}
+	}
+	return values
+}
+
+// jagoInlineValues reads the older "Label value" single-line layout.
+func jagoInlineValues(lines []string, labels ...string) []string {
 	values := make([]string, 0, 1)
 	for _, line := range lines {
 		trimmed := strings.TrimSpace(line)
@@ -260,11 +382,63 @@ func jagoTableValues(lines []string, labels ...string) []string {
 			if rest != "" && rest[0] != ' ' && rest[0] != '\t' && rest[0] != ':' && rest[0] != '-' {
 				continue
 			}
-			value := strings.TrimLeft(rest, " :-\t")
-			if value != "" {
+			if value := strings.TrimLeft(rest, " :-\t"); value != "" {
 				values = append(values, value)
 			}
 		}
 	}
 	return values
+}
+
+// jagoStandaloneLabelLine reports whether the line is exactly one of the labels, optionally followed
+// by a colon or dash. A line with an inline value is not a stacked label.
+func jagoStandaloneLabelLine(line string, labels ...string) bool {
+	normalized := strings.TrimRight(strings.ToLower(strings.TrimSpace(line)), " :-\t")
+	for _, label := range labels {
+		if normalized == label {
+			return true
+		}
+	}
+	return false
+}
+
+// jagoAmountLines adds synthesized same-line fee/total rows for the stacked layout so the shared
+// OI-25 audit can reconcile principal, fee, and total. Original lines are preserved for the other
+// fields; only the first fee and total rows are used by auditAmounts.
+func jagoAmountLines(lines []string) []string {
+	extra := make([]string, 0, 2)
+	for i, line := range lines {
+		switch {
+		case jagoStandaloneLabelLine(line, "biaya", "biaya transfer", "fee"):
+			if value := jagoStackedValue(lines, i+1); value != "" {
+				extra = append(extra, strings.TrimSpace(line)+" "+value)
+			}
+		case jagoStandaloneLabelLine(line, "total", "total transaksi"):
+			if value := jagoStackedValue(lines, i+1); value != "" {
+				extra = append(extra, strings.TrimSpace(line)+" "+value)
+			}
+		}
+	}
+	if len(extra) == 0 {
+		return lines
+	}
+	combined := make([]string, 0, len(lines)+len(extra))
+	combined = append(combined, lines...)
+	return append(combined, extra...)
+}
+
+// jagoStackedValue reads the value that follows a standalone label line. It stops at the next known
+// standalone label so a missing Amount cannot borrow the following Transaction Date as its value.
+func jagoStackedValue(lines []string, start int) string {
+	for i := start; i < len(lines); i++ {
+		candidate := strings.TrimSpace(lines[i])
+		if candidate == "" {
+			continue
+		}
+		if jagoStandaloneLabelLine(candidate, jagoTableLabels...) {
+			return ""
+		}
+		return candidate
+	}
+	return ""
 }

@@ -1,7 +1,7 @@
 # Tindak lanjut parser Jago — Finance Mobile v0.3
 
 **Tanggal:** 3 Desember 2026
-**Branch:** `feat/fm-gmail-followup` (basis `189940c`)
+**Branch:** `feat/finance-mobile-v03` (audit remote `372a680`; perbaikan bentuk asli di atasnya)
 **Lingkup:** klasifikasi varian templat Jago, gerbang pengirim/metode, nominal OI-25, arah debit, dan
 deduplikasi tanpa referensi.
 
@@ -14,8 +14,9 @@ atau header autentikasi di dokumen ini. Seluruh bukti berasal dari fixture sinte
 | Area | Berkas |
 | --- | --- |
 | Parser Jago | `internal/gmail/jago.go` |
-| Fixture | `fixtures/gmail/finance-mobile-v03/` (enam fixture audit baru; dua fixture lama tetap) |
+| Fixture | `fixtures/gmail/finance-mobile-v03/` (18 fixture sintetis; 12 di antaranya audit Jago lanjutan) |
 | Test parser | `internal/gmail/fixture_parser_test.go`, `internal/gmail/jago_followup_test.go` |
+| Test sampel asli (gated) | `internal/gmail/jago_real_sample_test.go` |
 | Test gerbang sumber dan replay | `internal/gmail/source_gate_test.go` |
 
 Tidak ada perubahan pada migrasi, seed aktivasi, store, atau aplikasi Android di branch ini.
@@ -127,10 +128,12 @@ gagal dan top-up tidak pernah diimpor.
 
 | Perintah | Hasil |
 | --- | --- |
-| `./scripts/go.sh test ./internal/gmail/... -count=1` | PASS |
+| `PAM_JAGO_SAMPLE=... ./scripts/go.sh test ./internal/gmail -run TestJagoRealSampleParses -v` | PASS — `PARSED` / `TRANSFER` / `DEBIT`, alasan kosong |
+| `./scripts/go.sh test ./internal/gmail -count=1` | PASS |
+| `./scripts/go.sh test ./... -count=1` | PASS — seluruh paket |
 | `./scripts/go.sh build ./...` | PASS |
 | `./scripts/go.sh vet ./...` | PASS |
-| `gofmt -l internal/gmail` | kosong |
+| `gofmt -l internal/gmail internal/store` | kosong |
 | `git diff --check` | PASS |
 
 Test baru mencakup seluruh varian fixture, konteks templat yang tidak cocok, varian generik yang
@@ -142,29 +145,73 @@ menjadi transaksi kedua.
 
 PM menemukan dua regresi pada parser `fb511cd`: sampel MIME transfer asli menghasilkan
 `UNRESOLVED / status_unproven` karena frasa penyelesaian berada di kalimat pembuka, dan transfer
-dengan penerima `Rekening Sendiri` masih menjadi `PARSED / TRANSFER / DEBIT`.
+dengan penerima `Rekening Sendiri` masih menjadi `PARSED / TRANSFER / DEBIT`. Reproduksi pada
+`372a680` mengonfirmasi temuan pertama masih terjadi: status `UNRESOLVED`, metode `TRANSFER`, arah
+`DEBIT`, alasan `status_unproven`.
 
-Perbaikan pada branch ini:
+Perbaikan final pada branch ini:
 
-- **Konteks templat, bukan pencarian bebas.** `jagoCompletionLinePattern` mencocokkan satu baris
-  hasil normalisasi yang diawali sapaan pendek opsional (misalnya `Hi Contoh,`), lalu frasa
-  penyelesaian persis, lalu klausa penerima dan/atau satu kalimat lanjutan yang dibatasi. Frasa
-  dalam prosa footer, setelah awalan arbitrer, atau di dalam token lain tidak cocok.
+- **Pembuka tervalidasi, bukan pencarian bebas.** `jagoCompletionLinePattern` mencocokkan satu baris
+  hasil normalisasi yang diawali sapaan pendek opsional (misalnya `Hi Contoh,`) **atau** pembuka
+  persis `Thank you for trusting Jago!`, lalu frasa penyelesaian persis, klausa penerima opsional,
+  dan salah satu dari: akhir kalimat dengan satu lanjutan terbatas, atau lanjutan persis
+  `and here are the details:`. Pembuka terima kasih lain, prosa sebelum frasa, lanjutan yang
+  berbeda, dan frasa di dalam token lain tidak cocok.
+- **Blok pembuka harus diikuti tabel.** `jagoCompletionLine` tidak lagi menerima baris yang cocok
+  begitu saja. Baris pertama setelahnya harus berupa label tabel, atau `Transaction Summary` diikuti
+  label tabel, dan `Amount` serta `Transaction Date` harus muncul dalam 16 baris. Frasa yang berdiri
+  sendiri di footer, atau di awal tetapi dipisahkan prosa dari tabel, tetap `status_unproven`.
+- **Tabel bertumpuk dibaca dengan benar.** Layout asli menaruh label di satu baris dan nilai di baris
+  berikutnya (`From`, nilai; `To`, nilai; `Amount`, nilai; `Transaction Date`, nilai). Reader
+  mengutamakan label yang berdiri sendiri lalu mengambil baris nilai berikutnya, dan hanya jatuh ke
+  layout lama `Label value` bila tidak ada label bertumpuk. Nilai penerima yang kebetulan diawali
+  kata label (misalnya `Penerima Contoh`) tidak lagi salah dibaca sebagai label kedua.
 - **Rekening sendiri dan VA ditolak dari konteks tervalidasi.** Penolakan memakai
   `ownAccountPattern` / `virtualAccountPattern` bersama pada subjek, label penerima, dan baris
   penyelesaian yang benar-benar cocok; footer yang menyebut istilah itu tidak mengubah hasil.
 - **Nominal ambigu ditahan.** Dua nilai `Amount` berbeda menghasilkan `amount_ambiguous`, bukan
   pemilihan diam-diam.
-- **Fixture baru:** `jago-transfer-opening-sentence.eml`, `jago-transfer-own-account.eml`, dan
-  `jago-transfer-completion-footer.eml`, semuanya MIME/HTML sintetis dengan domain `.example`.
-- **Bukti parser sampai database:** fixture kalimat pembuka menghasilkan satu baris Jago TRANSFER
-  nominal 7.500.000 dengan waktu WIB; fixture rekening sendiri menghasilkan nol transaksi dan
-  `import_skipped.reason_code = own_account_transfer`; fixture footer menghasilkan nol transaksi
-  dengan `status_unproven`.
+- **Biaya dan total bertumpuk tetap OI-25.** Baris `Biaya`/`Total` yang berdiri sendiri digabung
+  untuk audit yang sama, sehingga impor memakai total pokok+biaya tepat sekali dan biaya tidak
+  menjadi transaksi kedua.
 
-Verifikasi ulang: `./scripts/go.sh test ./internal/gmail/... ./internal/store/... -count=1` PASS,
-`./scripts/go.sh build ./...` PASS, `./scripts/go.sh vet ./...` PASS, `gofmt -l` kosong, dan
-`git diff --check` PASS.
+### Bukti sampel asli secara lokal
+
+Sampel pemilik dibaca hanya oleh proses test melalui `PAM_JAGO_SAMPLE`; isi, identitas, alamat,
+nominal, dan message ID tidak dicetak, tidak disalin ke repo, dan tidak masuk fixture. Perintah:
+
+```bash
+PAM_JAGO_SAMPLE='/path/to/You have made a transfer.eml' \
+  ./scripts/go.sh test ./internal/gmail -run TestJagoRealSampleParses -v -count=1
+```
+
+Hasil yang dicatat hanya status, metode, arah, alasan, dan keberadaan field:
+
+```text
+status=PARSED method=TRANSFER direction=DEBIT reason= amount_present=true event_present=true merchant_present=true
+```
+
+Test yang sama menjadi gate regresi: tanpa `PAM_JAGO_SAMPLE` ia di-skip, sehingga CI tidak
+memerlukan lampiran asli.
+
+### Fixture sintetis dan bukti parser sampai database
+
+| Fixture | Bentuk | Hasil |
+| --- | --- | --- |
+| `jago-transfer-thank-you-opening.eml` | Pembuka persis + `Transaction Summary` + tabel bertumpuk Transaction ID/From/To/Amount/Transaction Date + footer | `PARSED` / `TRANSFER` / `DEBIT`; satu baris database; replay message ID yang sama tetap satu baris |
+| `jago-transfer-thank-you-own-account.eml` | Bentuk yang sama dengan penerima `Rekening Sendiri` | Nol transaksi; `import_skipped.reason_code = own_account_transfer` |
+| `jago-transfer-thank-you-footer.eml` | Tabel bertumpuk valid, lalu frasa berdiri sendiri dan pembuka lengkap di footer | Nol transaksi; `status_unproven` |
+| Fixture varian held + pesan sintetis VA/gagal/top-up/ambigu | Konteks pembuka asli atau subjek templat | Nol transaksi; alasan `van_not_eligible`, `failed_status`, `top_up_not_eligible`, `amount_ambiguous` |
+
+Test gerbang sumber juga membuktikan rekening sendiri, VA, gagal, top-up, nominal ambigu, dan frasa
+di luar blok pembuka tidak pernah menghasilkan baris transaksi. Replay message ID yang sama tetap
+satu baris; salinan dengan message ID baru tetap menjadi dua baris dan tercatat sebagai batasan
+templat tanpa referensi.
+
+Verifikasi ulang: `PAM_JAGO_SAMPLE=... ./scripts/go.sh test ./internal/gmail -count=1` PASS,
+`./scripts/go.sh test ./... -count=1` PASS, `./scripts/go.sh build ./...` PASS,
+`./scripts/go.sh vet ./...` PASS, `gofmt -l internal/gmail internal/store` kosong, dan
+`git diff --check` PASS. Migrasi fresh/upgrade dan OpenAPI diuji terpisah dan tetap PASS.
 
 Source Jago TRANSFER tetap **ditahan** untuk live oleh migrasi forward `032.sql`; QRIS juga tetap
 nonaktif. Reaktivasi memerlukan bukti mailbox live yang diotorisasi, verifikasi storage/replay, dan
@@ -172,8 +219,9 @@ otorisasi pemilik. Lihat [`DATA_FOLLOWUP_2026-12-03.md`](DATA_FOLLOWUP_2026-12-0
 
 ## Batas yang belum terbukti
 
-- Pembacaan Gmail nyata, OAuth produksi, dan sampel mailbox asli belum dijalankan di branch ini;
-  memerlukan akun/lingkungan uji yang diotorisasi.
+- Pembacaan Gmail nyata melalui OAuth Finance Mobile, callback, backfill, delta, dan mailbox uji
+  berotorisasi belum dijalankan di branch ini. Yang sudah dijalankan adalah pembacaan lokal lampiran
+  asli pemilik oleh test gated; hasilnya hanya status/metode/arah/alasan.
 - Fixture adalah rekonstruksi sintetis dari penanda audit, bukan salinan email asli.
 - Aktivasi TRANSFER tanpa referensi tercetak mewarisi batasan deduplikasi berbasis message ID di
   atas. Pemantauan duplikat operasional tetap diperlukan.

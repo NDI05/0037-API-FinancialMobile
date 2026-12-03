@@ -2,7 +2,7 @@
 
 **Tanggal:** 3 Desember 2026 WIB
 **Branch:** `feat/finance-mobile-v03` (worktree `fm-integration`)
-**Basis:** `fb511cd` pada `feat/finance-mobile-v03`; bukti parser Jago dari `7c26da0`
+**Basis:** `372a680` pada `feat/finance-mobile-v03`; perbaikan parser bentuk asli di atasnya
 **Status:** bukti lokal/synthetic **PASS**; OI-25 live, Turso staging, Azure live, koreksi data nyata, merge, dan deploy **NOT RUN**. Jago TRANSFER dan QRIS **ditahan**.
 
 Dokumen ini menutup temuan PM tentang coverage yang tidak terpisah per bank, dampak OI-25 pada baris lama, dan bukti migrasi. Bukti parser Jago ada di [`GMAIL_JAGO_FOLLOWUP_2026-12-03.md`](GMAIL_JAGO_FOLLOWUP_2026-12-03.md).
@@ -32,7 +32,7 @@ Bukti test:
 <a id="jago-transfer-hold"></a>
 ### 2.1 Hold TRANSFER melalui migrasi 032
 
-Migrasi `031.sql` sempat mengaktifkan `src_jago_transfer` untuk varian templat yang diaudit. PM kemudian menemukan dua regresi P0 pada parser Jago: frasa penyelesaian pada sampel MIME asli tidak cocok dengan pencocokan baris penuh, dan transfer ke `Rekening Sendiri` masih diklasifikasikan sebagai debit. Perbaikan parser ada pada branch ini, tetapi bukti OAuth/mailbox live serta bukti storage dan replay/duplikat belum ada.
+Migrasi `031.sql` sempat mengaktifkan `src_jago_transfer` untuk varian templat yang diaudit. PM kemudian menemukan dua regresi P0 pada parser Jago: frasa penyelesaian pada sampel MIME asli tidak cocok dengan pencocokan baris penuh, dan transfer ke `Rekening Sendiri` masih diklasifikasikan sebagai debit. Perbaikan parser final ada pada branch ini: sampel asli yang dibaca lokal menghasilkan `PARSED`/`TRANSFER`/`DEBIT`, fixture sintetis membuktikan jalur parser sampai database, replay message ID yang sama tetap satu baris, dan rekening sendiri/footer/VA/gagal/top-up/ambigu menghasilkan nol transaksi. Bukti OAuth Finance Mobile dan mailbox live yang diotorisasi belum ada, sehingga hold tetap berlaku.
 
 Migrasi forward-only `032.sql` karena itu menahan source tersebut tanpa mengubah `031.sql`:
 
@@ -56,7 +56,7 @@ QRIS Jago tidak pernah diaktifkan: templat QRIS lama belum punya penanda status 
 
 Test `TestJagoSourcesAreHeldAfterMigration032` memeriksa identitas source, status inactive, `activated_at` NULL, dan `evidence_ref` hold pada instalasi baru. `TestUpgradeFrom029KeepsLegacyCoverageSafeAndHoldsJagoSources` memeriksa hasil yang sama setelah upgrade, termasuk boot kedua.
 
-Reaktivasi hanya boleh melalui migrasi forward baru setelah **(1)** kedua regresi P0 Jago lulus pada bukti mailbox live atau sintetis yang diotorisasi, **(2)** perilaku storage dan replay/duplikat terverifikasi, dan **(3)** pemilik mengotorisasi penggunaan live. Fresh install dan setiap jalur upgrade harus tetap berakhir dengan Jago TRANSFER dan QRIS nonaktif sampai gate itu terpenuhi.
+Reaktivasi hanya boleh melalui migrasi forward baru setelah **(1)** kedua regresi P0 Jago lulus pada bukti mailbox live yang diotorisasi (gate lokal sudah lulus untuk sampel asli dan fixture sintetis), **(2)** perilaku storage dan replay/duplikat terverifikasi pada lingkungan uji, dan **(3)** pemilik mengotorisasi penggunaan live. Fresh install dan setiap jalur upgrade harus tetap berakhir dengan Jago TRANSFER dan QRIS nonaktif sampai gate itu terpenuhi.
 
 ## 3. Audit OI-25 read-only
 

@@ -111,3 +111,19 @@ Gate runtime, UAT Google/Gmail/Azure, migrasi/deletion data, penerimaan fitur v0
 | Batas | Backend `fb511cd` plus lane penutupan data di `feat/finance-mobile-v03`; Android `3a02e61` di `main`; remote ref diverifikasi. | Merge/deploy/migrasi produksi NOT RUN. |
 
 Bukti: [`FOLLOWUP_V03_2026-12-03.md`](../evidence/FOLLOWUP_V03_2026-12-03.md).
+
+## Sprint penutupan P0 bentuk asli Jago — 3 Desember 2026 WIB
+
+| Area | Hasil | Status |
+| --- | --- | --- |
+| Pembuka asli | `jagoCompletionLinePattern` menerima pembuka persis `Thank you for trusting Jago!` dan lanjutan persis `and here are the details:`; sampel asli lokal menjadi `PARSED`/`TRANSFER`/`DEBIT`. | PASS lokal. |
+| Blok pembuka | Baris penyelesaian harus diikuti label tabel (atau `Transaction Summary` lalu label) dan `Amount` + `Transaction Date` dalam 16 baris; frasa berdiri sendiri di footer atau sebelum prosa tetap `status_unproven`. | PASS parser dan gerbang sumber. |
+| Tabel bertumpuk | Label dan nilai pada baris terpisah dibaca untuk From/To/Amount/Transaction Date; layout lama `Label value` tetap didukung; nilai penerima yang diawali kata label tidak salah dibaca. | PASS fixture dan unit. |
+| Biaya/total | Baris `Biaya`/`Total` bertumpuk diaudit sebagai pokok+biaya; impor memakai total sekali dan tidak membuat baris biaya. | PASS unit. |
+| Penolakan | Rekening sendiri, VA, gagal, top-up, nominal ambigu, dan frasa di luar blok pembuka menghasilkan nol transaksi dengan alasan stabil masing-masing. | PASS parser→database. |
+| Replay | Message ID Gmail yang sama tetap satu baris; salinan dengan ID baru tetap dua baris dan tercatat sebagai batasan templat tanpa referensi. | PASS; batasan terdokumentasi. |
+| Verifikasi | `build`, `vet`, `test ./... -count=1`, fresh/upgrade 32 migrasi, dan OpenAPI PASS; Android `bca25ba` compile + 694 debug/703 assessment PASS. | PASS lokal. |
+| Hold | `032` tetap menahan Jago TRANSFER dan QRIS; tidak ada aktivasi baru. | PASS; live NOT RUN. |
+| Batas | OAuth Gmail live, FCM/device, Azure, Turso, UAT perangkat, merge/deploy, dan data produksi belum dijalankan. | Menunggu akses/otorisasi. |
+
+Bukti: [`GMAIL_JAGO_FOLLOWUP_2026-12-03.md`](../evidence/GMAIL_JAGO_FOLLOWUP_2026-12-03.md), [`DATA_FOLLOWUP_2026-12-03.md`](../evidence/DATA_FOLLOWUP_2026-12-03.md), dan [Android closure](https://github.com/NDI05/0037_FinancialMobile/blob/main/docs/reports/evidence/ANDROID_CLOSURE_2026-12-03.md).

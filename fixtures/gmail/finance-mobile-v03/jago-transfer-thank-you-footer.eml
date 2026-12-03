@@ -1,0 +1,16 @@
+From: Jago Fixture <fixture@jago.com.example>
+To: fixture@example.invalid
+Subject: You have made a transfer
+Content-Type: text/html; charset="utf-8"
+Content-Transfer-Encoding: quoted-printable
+MIME-Version: 1.0
+
+<html><body><h1>Transaction Summary</h1><table><tr><td>Transaction ID</td><=
+/tr><tr><td>TRX-CONTOH-0001</td></tr><tr><td>From</td></tr><tr><td>Kantong =
+Contoh =E2=80=A2 1234567890</td></tr><tr><td>To</td></tr><tr><td>Penerima C=
+ontoh</td></tr><tr><td>Bank Contoh =E2=80=A2 0987654321</td></tr><tr><td>Am=
+ount</td></tr><tr><td>Rp75.000</td></tr><tr><td>Transaction Date</td></tr><=
+tr><td>30 November 2026 16:47 WIB</td></tr></table><p>Need help? Read the s=
+ynthetic guide below.</p><p>You have transferred some money</p><p>Thank you=
+ for trusting Jago! You have transferred some money and here are the detail=
+s:</p></body></html>
