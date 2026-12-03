@@ -819,9 +819,17 @@ func (s *Service) buildCandidate(ctx context.Context, connection store.GmailConn
 	if parsed.Reference != "" {
 		attributes["reference"] = truncate(sanitize(parsed.Reference), 200)
 	}
+	importedAmount := parsed.ImportAmountMinor()
 	if parsed.TotalMinor > 0 {
+		// OI-25 audit trail: the ledger amount is the debited total, while principal/fee/total stay
+		// attributable. The fingerprint below still uses the principal so a re-import after this
+		// parser upgrade deduplicates against the pre-upgrade row instead of creating a second one.
+		attributes["principalMinor"] = parsed.AmountMinor
 		attributes["feeMinor"] = parsed.FeeMinor
 		attributes["totalMinor"] = parsed.TotalMinor
+		attributes["amountBasis"] = "TOTAL"
+	} else {
+		attributes["amountBasis"] = "PRINCIPAL"
 	}
 	return store.ImportCandidate{
 		Fingerprint: s.Store.IngestFingerprint(sourceRef, parsed.MerchantLabel, parsed.Direction,
@@ -829,7 +837,7 @@ func (s *Service) buildCandidate(ctx context.Context, connection store.GmailConn
 		SourceRef:     sourceRef,
 		Status:        "PARSED",
 		Direction:     parsed.Direction,
-		AmountMinor:   parsed.AmountMinor,
+		AmountMinor:   importedAmount,
 		EventAt:       eventAt,
 		BankID:        gated.BankID,
 		MethodCode:    gated.MethodCode,

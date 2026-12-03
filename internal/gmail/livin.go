@@ -30,10 +30,21 @@ type ParsedNotification struct {
 	// MethodCode is the proven transaction method (QRIS/TRANSFER/BI_FAST). The source gate must
 	// still match it to an active bank_import_sources row before the row may be imported.
 	MethodCode string
-	// FeeMinor and TotalMinor are audit-only. Import always uses AmountMinor (the principal);
-	// a fee is never turned into a second transaction (OI-25 stays open).
+	// FeeMinor and TotalMinor are the validated printed fee/total. OI-25: the imported expense is
+	// the debited total (principal + fee) when TotalMinor is proven, and the fee is never a second
+	// transaction. TotalMinor stays zero when the template prints no fee/total.
 	FeeMinor   int64
 	TotalMinor int64
+}
+
+// ImportAmountMinor is the amount the ledger records for a parsed debit. OI-25: when the template
+// printed a fee and the validated total, the debited total is the expense; otherwise the principal
+// is used. The fee is already inside the total, so it is counted exactly once.
+func (p ParsedNotification) ImportAmountMinor() int64 {
+	if p.TotalMinor > 0 {
+		return p.TotalMinor
+	}
+	return p.AmountMinor
 }
 
 // TemplateVersion identifies the parser generation stored with imported rows. v3 parses every

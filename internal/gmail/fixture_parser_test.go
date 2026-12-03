@@ -134,6 +134,13 @@ func TestV03FixtureParsers(t *testing.T) {
 				t.Fatalf("fee/total = %d/%d, want %d/%d", parsed.FeeMinor, parsed.TotalMinor,
 					test.fee, test.total)
 			}
+			wantImported := test.total
+			if wantImported == 0 {
+				wantImported = test.amount
+			}
+			if parsed.ImportAmountMinor() != wantImported {
+				t.Fatalf("import amount = %d, want %d", parsed.ImportAmountMinor(), wantImported)
+			}
 			if !parsed.EventAt.Equal(test.eventAt) {
 				t.Fatalf("eventAt = %s, want %s", parsed.EventAt, test.eventAt)
 			}

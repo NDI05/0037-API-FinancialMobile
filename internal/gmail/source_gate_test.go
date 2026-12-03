@@ -81,15 +81,27 @@ func TestSourceGateImportsMandiriBIFastAsMandiri(t *testing.T) {
 	if candidate.BankID != mandiri {
 		t.Fatalf("bank = %q, want Mandiri %q", candidate.BankID, mandiri)
 	}
-	if candidate.MethodCode != store.MethodBIFast || candidate.AmountMinor != 10_000_000 {
+	// OI-25: the imported expense is principal + debited fee, not the principal alone.
+	if candidate.MethodCode != store.MethodBIFast || candidate.AmountMinor != 10_250_000 {
 		t.Fatalf("method/amount = %s/%d", candidate.MethodCode, candidate.AmountMinor)
 	}
 	if candidate.ParserVersion != TemplateLivin {
 		t.Fatalf("parser version = %q", candidate.ParserVersion)
 	}
-	if candidate.Attributes["feeMinor"] != int64(250_000) ||
-		candidate.Attributes["totalMinor"] != int64(10_250_000) {
+	if candidate.Attributes["principalMinor"] != int64(10_000_000) ||
+		candidate.Attributes["feeMinor"] != int64(250_000) ||
+		candidate.Attributes["totalMinor"] != int64(10_250_000) ||
+		candidate.Attributes["amountBasis"] != "TOTAL" {
 		t.Fatalf("audit attributes = %#v", candidate.Attributes)
+	}
+	// The fingerprint stays principal-based so a replay after the OI-25 parser upgrade is still
+	// recognized as the same movement.
+	eventAt := time.Date(2026, 11, 12, 14, 20, 0, 0, jakarta)
+	wantFingerprint := f.Store.IngestFingerprint(candidate.SourceRef, "Penerima Contoh", "DEBIT",
+		10_000_000, eventAt)
+	if candidate.Fingerprint != wantFingerprint {
+		t.Fatalf("fingerprint = %q, want principal-stable %q", candidate.Fingerprint,
+			wantFingerprint)
 	}
 	// The body names Bank Jago as the destination; that must never become the source bank.
 	if candidate.BankID == "" || candidate.BankID == "bank_jago" {
@@ -114,8 +126,12 @@ func TestSourceGateImportsBRIInterbankAsBRI(t *testing.T) {
 	if candidate.BankID != bri {
 		t.Fatalf("bank = %q, want BRI %q", candidate.BankID, bri)
 	}
-	if candidate.MethodCode != store.MethodBIFast || candidate.AmountMinor != 6_000_000 {
+	if candidate.MethodCode != store.MethodBIFast || candidate.AmountMinor != 6_250_000 {
 		t.Fatalf("method/amount = %s/%d", candidate.MethodCode, candidate.AmountMinor)
+	}
+	if candidate.Attributes["principalMinor"] != int64(6_000_000) ||
+		candidate.Attributes["feeMinor"] != int64(250_000) {
+		t.Fatalf("audit attributes = %#v", candidate.Attributes)
 	}
 	if candidate.ParserVersion != TemplateBRI {
 		t.Fatalf("parser version = %q", candidate.ParserVersion)
@@ -400,6 +416,54 @@ func TestGmailImportDedupeWritesBankAndMethod(t *testing.T) {
 	}
 	if feeRows != 0 {
 		t.Fatalf("fee was imported as a separate transaction")
+	}
+}
+
+func TestGmailImportCountsTransferFeeOnceAtTotal(t *testing.T) {
+	f := newSyncFixture(t)
+	f.connect(t, "100")
+	setFixtureDomains(t, f.Store, "bank_mandiri", "bankmandiri.co.id.example")
+	raw := loadV03FixtureRaw(t, "mandiri-bi-fast.eml")
+	f.Provider.RawByID = map[string]RawMessage{"mandiri-total": {ID: "mandiri-total", Raw: raw}}
+	f.Provider.Pages = []MessageList{{Messages: []MessageRef{{ID: "mandiri-total"}}}}
+	if _, err := f.Service.RunOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	var count int
+	var amount int64
+	if err := f.Store.DB.QueryRow(`SELECT COUNT(*), COALESCE(MAX(amount_minor), 0)
+		FROM transactions WHERE owner_id = ?`, f.Owner).Scan(&count, &amount); err != nil {
+		t.Fatal(err)
+	}
+	if count != 1 || amount != 10_250_000 {
+		t.Fatalf("transactions = %d, amount = %d; want one 10.250.000 row", count, amount)
+	}
+	var feeRows int
+	if err := f.Store.DB.QueryRow(`SELECT COUNT(*) FROM transactions WHERE owner_id = ?
+		AND amount_minor = 250_000`, f.Owner).Scan(&feeRows); err != nil {
+		t.Fatal(err)
+	}
+	if feeRows != 0 {
+		t.Fatalf("fee was imported as a separate transaction")
+	}
+
+	// Replaying the same notification through the delta path must dedupe against the
+	// principal-based fingerprint and keep the total unchanged (the fee is counted once).
+	connection, err := f.Store.GetGmailConnection(context.Background(), f.Owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Provider.HistoryPages = []HistoryPage{{MessageIDs: []string{"mandiri-total"},
+		LatestHistoryID: "950"}}
+	if err := f.Service.runDelta(context.Background(), connection, "access-1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Store.DB.QueryRow(`SELECT COUNT(*), COALESCE(MAX(amount_minor), 0)
+		FROM transactions WHERE owner_id = ?`, f.Owner).Scan(&count, &amount); err != nil {
+		t.Fatal(err)
+	}
+	if count != 1 || amount != 10_250_000 {
+		t.Fatalf("replay created %d rows / amount %d", count, amount)
 	}
 }
 
