@@ -181,7 +181,7 @@ Sampel pemilik dibaca hanya oleh proses test melalui `PAM_JAGO_SAMPLE`; isi, ide
 nominal, dan message ID tidak dicetak, tidak disalin ke repo, dan tidak masuk fixture. Perintah:
 
 ```bash
-PAM_JAGO_SAMPLE='/path/to/You have made a transfer.eml' \
+PAM_JAGO_SAMPLE='/path/to/owner-sample.eml' \
   ./scripts/go.sh test ./internal/gmail -run TestJagoRealSampleParses -v -count=1
 ```
 
