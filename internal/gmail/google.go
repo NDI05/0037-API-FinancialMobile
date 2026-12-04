@@ -278,7 +278,9 @@ func (p *GoogleProvider) History(ctx context.Context, accessToken, startHistoryI
 	var body struct {
 		History []struct {
 			Messages []struct {
-				ID string `json:"id"`
+				Message struct {
+					ID string `json:"id"`
+				} `json:"message"`
 			} `json:"messagesAdded"`
 		} `json:"history"`
 		NextPageToken string `json:"nextPageToken"`
@@ -292,11 +294,12 @@ func (p *GoogleProvider) History(ctx context.Context, accessToken, startHistoryI
 	for _, record := range body.History {
 		// messagesAdded is an array of {message:{id}}; flatten and dedupe within the page.
 		for _, entry := range record.Messages {
-			if entry.ID == "" || seen[entry.ID] {
+			id := entry.Message.ID
+			if id == "" || seen[id] {
 				continue
 			}
-			seen[entry.ID] = true
-			page.MessageIDs = append(page.MessageIDs, entry.ID)
+			seen[id] = true
+			page.MessageIDs = append(page.MessageIDs, id)
 		}
 	}
 	return page, nil

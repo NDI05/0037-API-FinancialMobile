@@ -81,7 +81,7 @@ var (
 	identifierPattern = regexp.MustCompile(`^[0-9][0-9 .\-/:]*$`)
 	// dateLabelPattern strips the inline label words that travel with the date value in the
 	// stacked production layout. Case-insensitive because production prints "Tanggal".
-	dateLabelPattern = regexp.MustCompile(`(?i)\b(?:pkl\.?|tanggal|waktu|pukul)\b\s*`)
+	dateLabelPattern = regexp.MustCompile(`(?i)\b(?:pkl\.?|tanggal|waktu|pukul|jam)\b\s*`)
 	// indonesianMonths maps the Indonesian month names/abbreviations used by production mail
 	// ("12 Okt 2026", "5 Agustus 2026", "5 Nop 2026") to the English tokens the date layouts
 	// expect. Common short forms seen in older templates are included so a real transaction is
@@ -419,6 +419,11 @@ func isBridgeFieldLine(value string) bool {
 		return false
 	}
 	if isSeparatorLine(value) {
+		return true
+	}
+	// "Jam" is the time label in the production QRIS template ("Tanggal" / date / "Jam" / time).
+	// Match it as a whole label so a merchant line like "Jambu Sehat" is not treated as a field.
+	if lower == "jam" || strings.HasPrefix(lower, "jam:") || strings.HasPrefix(lower, "jam ") {
 		return true
 	}
 	for _, prefix := range []string{"nominal", "tanggal", "tgl", "pukul", "pkl", "waktu", "jumlah",

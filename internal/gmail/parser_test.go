@@ -241,6 +241,38 @@ Terima kasih telah menggunakan Livin' by Mandiri.
 	}
 }
 
+// Production QRIS templates (Livin' by Mandiri, December 2026) print the date and the time under
+// separate stacked labels: "Tanggal" / "4 Des 2026" / "Jam" / "13:26:15 WIB". A missing bridge
+// for the "Jam" label used to leave the transaction at midnight of the printed date.
+func TestParseLivinSeparateJamLabel(t *testing.T) {
+	body := `Pembayaran Berhasil
+
+Halo Kak,
+Berikut adalah detail transaksi Anda dengan QR:
+
+Penerima
+SOSIAL LAB - QRIS
+
+Tanggal
+4 Des 2026
+Jam
+13:26:15 WIB
+
+Nominal Transaksi
+Rp 280.000,00
+No. Referensi
+1234567890123456789
+`
+	parsed := ParseLivinNotification(DecodedMessage{Subject: "Pembayaran Berhasil!", Text: body})
+	if parsed.Status != "PARSED" {
+		t.Fatalf("separate Jam label must parse: %+v", parsed)
+	}
+	want := time.Date(2026, 12, 4, 13, 26, 15, 0, jakarta)
+	if !parsed.EventAt.Equal(want) {
+		t.Fatalf("eventAt = %s, want %s", parsed.EventAt, want)
+	}
+}
+
 // Older production templates print the date with Indonesian month abbreviations.
 func TestParseLivinIndonesianMonthAbbreviation(t *testing.T) {
 	body := `Pembayaran Berhasil
