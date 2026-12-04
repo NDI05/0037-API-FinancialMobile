@@ -39,6 +39,13 @@ jobs:
           go test ./... -count=1
           CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags='-s -w' -o /tmp/pam-api ./cmd/api
           ls -l /tmp/pam-api
+          build_info="$(go version -m /tmp/pam-api)"
+          revision="$(awk '$2 ~ /^vcs.revision=/ {sub(/^vcs.revision=/, "", $2); print $2}' <<< "$build_info")"
+          modified="$(awk '$2 ~ /^vcs.modified=/ {sub(/^vcs.modified=/, "", $2); print $2}' <<< "$build_info")"
+          test "$revision" = "$GITHUB_SHA"
+          test "$modified" = false
+          printf 'binary_revision=%s binary_modified=%s\n' "$revision" "$modified"
+          printf 'build_sha256=%s\n' "$(sha256sum /tmp/pam-api | cut -d ' ' -f 1)"
 
       - name: Siapkan SSH
         env:
@@ -92,6 +99,10 @@ jobs:
             echo "deploy_failed_health" >&2
             exit 1
           fi
+          staged_sha="$(sha256sum /tmp/pam-api.new | cut -d ' ' -f 1)"
+          installed_sha="$(sha256sum /opt/pam-api/pam-api | cut -d ' ' -f 1)"
+          test "$staged_sha" = "$installed_sha"
+          printf 'installed_sha256=%s\n' "$installed_sha"
           rm -f /tmp/pam-api.new
           echo "deployed_ok"
           REMOTE
