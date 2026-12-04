@@ -1,7 +1,7 @@
 # QA kesiapan rilis Finance Mobile v0.3 — 4 Desember 2026
 
 **Tanggal:** 4 Desember 2026 WIB
-**Branch:** `feat/finance-mobile-live-closure`
+**Branch:** `feat/finance-mobile-live-closure` (merged ke `main` `6e61da0`)
 **Baseline:** `b203ced2be4a096e827399dd9f5799326049d9b2`
 **SHA runtime yang diuji:** `003b924a` (fix metadata merchant manual) + `9ee246a8` (tes rescan Agustus)
 **SHA branch final:** `9ee246a82536f10957e72f376885d09e923ebe4c`
@@ -360,8 +360,8 @@ Rilis `9ee246a` (runtime `003b924` + tes rescan Agustus; Android `1154741`; CI r
   endpoint publik 200; OpenAPI hash sama dengan repo.
 - DELTA email asli, FCM host, dan reauth Gmail host tetap BLOCKED. Ini adalah batas bukti
   lingkungan, bukan kegagalan kode atau deploy.
-- Tidak ada rollback yang dijalankan. Backup pra-migrasi dan binary `.prev` tersedia bila
-  diperlukan.
+- Tidak ada rollback yang dijalankan. Backup pra-migrasi tersedia; langkah deploy menyalin binary
+  lama ke `/opt/pam-api/pam-api.prev` sebelum memasang binary baru.
 
 ## 13. Perintah reproduksi ringkas
 
