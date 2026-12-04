@@ -246,6 +246,30 @@ func TestOpenAPIDocumentAndSwaggerUIAreServed(t *testing.T) {
 	}
 }
 
+func TestOpenAPIGmailDisconnectResponseMatchesHandler(t *testing.T) {
+	doc, _ := loadOpenAPI(t)
+	var operation struct {
+		Responses map[string]struct {
+			Content map[string]struct {
+				Schema struct {
+					Required   []string                     `json:"required"`
+					Properties map[string]map[string]string `json:"properties"`
+				} `json:"schema"`
+			} `json:"content"`
+		} `json:"responses"`
+	}
+	if err := json.Unmarshal(doc.Paths["/v1/gmail/disconnect"]["post"], &operation); err != nil {
+		t.Fatal(err)
+	}
+	if _, exists := operation.Responses["204"]; exists {
+		t.Fatal("disconnect returns a JSON body, not HTTP 204")
+	}
+	schema := operation.Responses["200"].Content["application/json"].Schema
+	if len(schema.Required) != 1 || schema.Required[0] != "disconnected" || schema.Properties["disconnected"]["type"] != "boolean" {
+		t.Fatalf("HTTP 200 must declare a required disconnected boolean: %+v", schema)
+	}
+}
+
 func gatherRefs(value any) []string {
 	var refs []string
 	switch typed := value.(type) {

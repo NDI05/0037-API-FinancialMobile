@@ -452,7 +452,7 @@
       "post": {"tags": ["Gmail"], "operationId": "gmailSync", "summary": "Queue a durable delta sync", "responses": {"202": {"description": "Queued", "content": {"application/json": {"schema": {"type": "object"}}}}, "409": {"$ref": "#/components/responses/Conflict"}, "429": {"$ref": "#/components/responses/TooManyRequests"}, "503": {"$ref": "#/components/responses/ServiceUnavailable"}}}
     },
     "/v1/gmail/disconnect": {
-      "post": {"tags": ["Gmail"], "operationId": "gmailDisconnect", "summary": "Disconnect Gmail and stop new imports", "responses": {"204": {"description": "Disconnected"}, "409": {"$ref": "#/components/responses/Conflict"}}}
+      "post": {"tags": ["Gmail"], "operationId": "gmailDisconnect", "summary": "Disconnect Gmail and stop new imports", "responses": {"200": {"description": "Disconnected", "content": {"application/json": {"schema": {"type": "object", "required": ["disconnected"], "properties": {"disconnected": {"type": "boolean"}}}, "example": {"disconnected": true}}}}, "409": {"$ref": "#/components/responses/Conflict"}}}
     },
     "/v1/internal/gmail/push": {
       "post": {"tags": ["Gmail"], "operationId": "gmailPush", "summary": "Pub/Sub push ingress (404 when push mode is off)", "security": [], "responses": {"204": {"description": "Acknowledged"}, "404": {"$ref": "#/components/responses/NotFound"}}}
