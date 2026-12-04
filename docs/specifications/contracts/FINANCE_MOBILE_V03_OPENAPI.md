@@ -134,11 +134,11 @@ hasil transaksi setelah worker berjalan.
 | OAuth Gmail | Koneksi `18090` `ACTIVE`/`idle` tanpa reauth; private matching Jago memakai mailbox live yang sama. |
 | Mandiri QRIS | Backfill dan replay pernah lulus pada Gmail live. Uji terbaru membutuhkan consent ulang. |
 | Mandiri BI-FAST dan BRI QRIS/TRANSFER/BI_FAST | Impor dan replay lulus dengan fixture. Uji mailbox live masih terbuka. |
-| Jago QRIS | 8 baris Desember 2026 (total agregat 129.550.000 minor), replay 18/0/8/10, private matching 8/8. Migrasi `034` mengaktifkan source pada kandidat (`active=1`). Tip positif ditolak sebagai `UNRESOLVED`/`FeeTotalMismatch`, nominal 0; bukti total debit live belum tersedia. |
-| Jago TRANSFER | 16 baris November 2026 (total agregat 930.511.900 minor), replay 87/0/16/71, private matching 16/16, OI-25 dan pengecualian PASS. Migrasi `034` mengaktifkan source pada kandidat (`active=1`). |
+| Jago QRIS | 8 baris Desember 2026 (total agregat 129.550.000 minor), replay 18/0/8/10, private matching 8/8. Migrasi `034` mengaktifkan source (`active=1`) pada kandidat dan host UAT setelah deploy. Tip positif ditolak sebagai `UNRESOLVED`/`FeeTotalMismatch`, nominal 0; bukti total debit live belum tersedia. |
+| Jago TRANSFER | 16 baris November 2026 (total agregat 930.511.900 minor), replay 87/0/16/71, private matching 16/16, OI-25 dan pengecualian PASS. Migrasi `034` mengaktifkan source (`active=1`) pada kandidat dan host UAT setelah deploy. |
 | DELTA | Tiga job baru `0/0/0/0` `COMPLETE` dalam 31 menit observasi; 971 transaksi tetap. Impor dari email bank asli belum terbukti (siklus kosong). |
 | FCM | Pengiriman live dari fixture Gmail sintetis: 3 event `DELTA`, 3 delivery `SENT` dengan provider ref, notifikasi generik tampil di channel `pam_transaction_new`. Replay, restart, retry, dan klaim paralel PASS. Pemicu email bank asli belum terbukti. Host UAT belum mengaktifkan FCM (`FCM_ENABLED`, kredensial pengirim, registrasi perangkat). |
-| Host UAT | `https://pam-70-153-86-163.sslip.io` masih menjalankan `24d22ec`; health/readiness/OpenAPI/docs 200 dan OpenAPI identik dengan repo. Dua koneksi Gmail host `ACTIVE` dengan `needs_reauth`; FCM host belum aktif. Kode closure belum dideploy. |
+| Host UAT | `https://pam-70-153-86-163.sslip.io` menjalankan `main` `6e61da0` (kode `9ee246a`) setelah deploy run `47260611852`; schema 35; health/readiness/OpenAPI/docs 200 dan OpenAPI identik dengan repo. Data host tetap 1.619 transaksi/4 user/79 import job/0 bank; Jago 2/2 aktif; 2 job Agustus `COMPLETE`. Dua koneksi Gmail host `ACTIVE` dengan `needs_reauth`; FCM host belum aktif (`FCM_ENABLED` tidak diset). |
 
 Kontrak terperinci tersedia di [Google SSO](GOOGLE_SSO_CONTRACT.md),
 [Bank dan onboarding](BANK_ONBOARDING_CONTRACT.md), serta [Gmail API](GMAIL_API_CONTRACT.md).
@@ -160,6 +160,8 @@ dan [bukti Gmail live sebelumnya](../../reports/evidence/LIVE_VALIDATION_V03_202
 | 3 test OpenAPI pada `9ee246a` | PASS |
 | Smoke binary final `18123`: `/healthz`, `/readyz`, `/openapi.json`, `/docs` | 200 pada keempat endpoint |
 | Hash OpenAPI repo vs served pada `9ee246a` | Identik — `8c47632b837b7fc79fdff11b30ebf575e82385826e413762fd10f3e850001739` |
+| Host UAT pasca-deploy (run `47260611852`) | `/healthz`, `/readyz`, `/docs`, `/openapi.json` 200; hash sama; schema 35 |
+| Verifikasi DB host read-only (run `47261721412`) | Schema 35; `integrity=ok`; Jago 2/2 aktif; data host tidak berubah; binary host sama dengan build bersih `6e61da0` |
 
 Peringatan Redocly tidak mengubah kontrak: lisensi, deskripsi tag, server lokal, dan beberapa operasi health/internal yang memang tidak punya 4xx/2xx umum. Peringatan tersebut dicatat agar tidak diklaim sebagai validasi sempurna.
 
@@ -167,5 +169,5 @@ Peringatan Redocly tidak mengubah kontrak: lisensi, deskripsi tag, server lokal,
 
 - Spesifikasi mencakup route runtime, request/response utama, status error yang relevan, autentikasi bearer, idempotensi, dan paginasi. Skema beberapa endpoint legacy (import job, category job, Gmail) masih berupa objek generik karena responsnya belum distabilkan menjadi schema penuh.
 - Swagger UI memuat aset dari CDN `swagger-ui-dist@5.17.14`. Dokumen JSON tetap lokal; tampilan interaktif memerlukan akses CDN.
-- Dokumen dan UI belum diverifikasi pada host produksi. URL di atas hanya untuk lokal/QA. Host UAT `pam-70-153-86-163.sslip.io` masih menjalankan `24d22ec`, bukan SHA closure; merge/deploy belum dijalankan.
-- Kontrak ini tidak mengubah otorisasi merge, deploy, atau migrasi database.
+- Dokumen dan UI interaktif belum diuji end-to-end pada host produksi. Endpoint `/docs` dan `/openapi.json` host UAT merespons 200 dan hash OpenAPI sama dengan repo. Host UAT `pam-70-153-86-163.sslip.io` sudah menjalankan `main` `6e61da0` (kode `9ee246a`) dengan schema 35; merge/deploy/migrasi PASS pada 4 Desember 2026.
+- Otorisasi merge, deploy, dan migrasi diberikan pemilik pada 4 Desember 2026 dan sudah dijalankan. Kontrak ini sendiri tidak menambah otorisasi baru.

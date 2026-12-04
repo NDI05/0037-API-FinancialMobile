@@ -190,3 +190,6 @@ menambah tes, sehingga runtime tetap `003b924`.
   tidak ada baris dibuat. Status perilaku menjadi **PASS penolakan**; bukti total debit live
   tetap tidak tersedia.
 - CI run `47193966397` pada `9ee246a` PASS (`go vet`, `go test`, `go build`).
+- Merge/deploy/migrasi host PASS pada 4 Desember 2026: `main` `6e61da0`, deploy run
+  `47260611852`, host schema 35, Jago 2/2 aktif, data host tidak berubah. Rescan live host masih
+  menunggu Gmail host dihubungkan ulang (`needs_reauth`).

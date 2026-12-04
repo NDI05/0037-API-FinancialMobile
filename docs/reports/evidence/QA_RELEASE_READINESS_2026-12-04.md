@@ -7,6 +7,10 @@
 **SHA branch final:** `9ee246a82536f10957e72f376885d09e923ebe4c`
 **SHA Android yang diuji:** `1154741217efba6499e3f74682e036d43ade49d0`
 **CI branch fitur:** run `47193966397` PASS (`go vet`, `go test`, `go build`)
+**Merge/deploy:** PASS — `main` `24d22ec..6e61da0`; deploy run `47260611852`
+(`workflow_dispatch`) pada `6e61da0`; migrasi host `034`–`035` diterapkan
+**Verifikasi host:** schema 35; Jago 2/2 aktif; data dan agregat host tidak berubah;
+backup pra-migrasi tersedia dan hash-nya cocok
 **Lingkungan:** macOS lokal, Go 1.27.4, SQLite; HP fisik Xiaomi `21061119AG`
 (Android 13/API 33); backend lokal port `18121`
 **Sifat verifikasi:** dijalankan inline oleh lane SE setelah subagen QA terkena batas kuota.
@@ -39,7 +43,14 @@ individu, nama merchant, nomor rekening, token, kredensial, atau PII.
 | DELTA email asli | **PASS siklus kosong / BLOCKED impor baru** | Siklus `0/0/0/0`; belum ada email bank baru. |
 | QRIS bertip positif | **PASS penolakan** | Parser `UNRESOLVED`/`FeeTotalMismatch`, nominal 0, tidak ada baris dibuat. |
 | Push/CI | **PASS** | `9ee246a` di-push; run `47193966397` PASS. |
-| Merge/deploy | **NOT RUN** | Menunggu otorisasi pemilik. |
+| Merge `main` | **PASS** | Fast-forward `24d22ec..6e61da0`; `main` sekarang `6e61da0`. |
+| Deploy host | **PASS** | Run `47260611852` (`workflow_dispatch`) pada `6e61da0`; `deployed_ok`, endpoint publik 200. |
+| Migrasi host `034`–`035` | **PASS** | Schema host 35; `bank_id` + indeks scope ada; Jago 2/2 aktif. |
+| Verifikasi host pasca-deploy | **PASS** | Data host tetap 1.619 transaksi/4 user/79 import job/0 bank; 827 job DELTA; 2 job Agustus `COMPLETE`; `integrity=ok`. |
+| Binary host | **PASS** | SHA-256 `b29ba17b…e4fc2f` sama dengan build bersih `6e61da0` (14.672.032 byte). |
+| Backup pra-migrasi host | **PASS** | `pre-035-20261203T190142Z.db` ada; SHA-256 `6749315e…1db8`; 1 backup. |
+| FCM host | **BLOCKED** | `FCM_ENABLED` tidak diset dan tidak ada kredensial pengirim/registrasi perangkat. |
+| Gmail host | **BLOCKED** | `GMAIL_ENABLED=true`, tetapi 2 koneksi `ACTIVE` dengan `needs_reauth`. |
 
 ## 2. Build, vet, dan test
 
@@ -255,24 +266,66 @@ Batas host UAT:
 
 ## 10. Host UAT dan delivery
 
+Otorisasi pemilik diterima pada 4 Desember 2026 untuk merge ke `main`, deploy ke host UAT, dan
+migrasi `034`–`035` pada kode `9ee246a`.
+
 | Item | Nilai |
 | --- | --- |
 | Host UAT | `pam-70-153-86-163.sslip.io` |
-| SHA host terakhir | `24d22ec` |
-| Schema host | 33 |
-| OpenAPI host | hash sama dengan repo |
-| Merge `main` | NOT RUN |
-| Deploy `deploy-host` | NOT RUN |
-| Migrasi host | NOT RUN |
+| Merge `main` | PASS — fast-forward `24d22ec..6e61da0` |
+| SHA `main` yang dideploy | `6e61da0` (kode `9ee246a` + dokumen) |
+| Deploy `deploy-host` | PASS — run `47260611852` (`workflow_dispatch`, 2m03s) |
+| Binary host | SHA-256 `b29ba17b…e4fc2f`, 14.672.032 byte; sama dengan build bersih `6e61da0` |
+| Schema host | 35 |
+| Migrasi host | PASS — `034` dan `035` diterapkan saat startup |
+| OpenAPI host | 200; hash `8c47632b837b7fc79fdff11b30ebf575e82385826e413762fd10f3e850001739` sama dengan repo |
+| Endpoint publik | `/healthz`, `/readyz`, `/docs`, `/openapi.json` 200 |
+| Service | `pam-api` aktif; journal restart 1; error 0; panic 0 |
+| Backup pra-migrasi | `pre-035-20261203T190142Z.db` ada; SHA-256 `6749315e…1db8`; 1 backup |
 | CI branch fitur | PASS — run `47193966397` pada `9ee246a` |
+
+### 10.1 Verifikasi host pasca-deploy
+
+Verifikasi read-only dijalankan melalui SSH Actions run `47261721412` pada branch operasi
+sementara yang sudah dihapus. Helper hanya menjalankan SELECT/PRAGMA dan tidak menulis database.
+Database host adalah libSQL remote; kredensial dibaca dari environment proses dan tidak dicetak.
+
+| Item | Nilai host |
+| --- | ---: |
+| `schema_migrations` / versi terakhir | 35 / 35 |
+| `integrity_check` | `ok` |
+| Transaksi | 1.619 |
+| User | 4 |
+| Import job | 79 |
+| Bank pengguna | 0 |
+| Koneksi Gmail | 2 `ACTIVE`, 2 `needs_reauth` |
+| Job DELTA | 827 (826 `COMPLETE`, 1 `NEEDS_REAUTH`) |
+| Job BACKFILL | 27 `COMPLETE` |
+| Job BACKFILL Agustus | 2 `COMPLETE` |
+| Source impor | 7 total, 7 aktif |
+| Source Jago | 2 total, 2 aktif |
+| Kolom `gmail_sync_jobs.bank_id` | ada |
+| Indeks `idx_gmail_sync_jobs_backfill_scope` | ada |
+| Registrasi perangkat / preferensi notifikasi | 0 / 0 |
+| `FCM_ENABLED` | tidak diset |
+| Kredensial FCM | tidak ada (`FCM_PROJECT_ID`, `FCM_CREDENTIALS_JSON`, token) |
+| `GMAIL_ENABLED` | `true` |
+
+Angka host sama dengan backup pra-migrasi yang diverifikasi: 1.619 transaksi, 4 user, 79 import
+job, 0 bank, 827 job DELTA, dan 2 job BACKFILL Agustus. Tidak ada kehilangan atau duplikasi data
+setelah migrasi.
 
 Workflow:
 
 - `.github/workflows/ci.yml` berjalan pada push `main` dan `feat/**`.
-- `.github/workflows/deploy-host.yml` hanya pada push `main` non-dokumen.
+- `.github/workflows/deploy-host.yml` hanya pada push `main` non-dokumen dan mendukung
+  `workflow_dispatch`.
+- Commit `6e61da0` memakai `[skip ci]`, sehingga push ke `main` tidak membuat run CI/deploy
+  otomatis. Deploy dijalankan manual dengan `gh workflow run deploy-host.yml --ref main` setelah
+  otorisasi pemilik.
 
-Push branch fitur hanya memicu CI, bukan deploy. Merge ke `main` dan deploy host memerlukan
-otorisasi pemilik terpisah.
+Tidak ada rollback yang dijalankan. Jika diperlukan, rollback binary memakai
+`/opt/pam-api/pam-api.prev`; pemulihan database memakai backup pra-migrasi di atas.
 
 ## 11. Temuan, risiko, dan batas
 
@@ -283,24 +336,32 @@ otorisasi pemilik terpisah.
 3. **Gmail host perlu reauth** — dua koneksi host berstatus `ACTIVE` dengan `needs_reauth`.
 4. **QRIS bertip positif** — perilaku penolakan PASS; bukti total debit live tidak tersedia dan
    tidak diperlukan selama keputusan produk tetap menolak.
-5. **Rescan Agustus** — PASS pada tes dan simulasi salinan UAT; rescan live host menunggu Gmail
-   host aktif dan otorisasi migrasi.
+5. **Rescan Agustus** — PASS pada tes dan simulasi salinan UAT. Migrasi host sudah diterapkan;
+   rescan live host menunggu Gmail host dihubungkan ulang karena dua koneksi masih `needs_reauth`.
 6. **Verifikasi bukan auditor independen** — dijalankan inline setelah subagen QA terkena batas
    kuota. Bukti mentah dan perintah reproduksi tersedia untuk audit ulang.
 7. **CI sudah PASS** — run `47193966397` pada `9ee246a` lulus `go vet`, `go test`, dan
    `go build`.
-8. **Merge/deploy belum diotorisasi** — tidak ada perubahan pada `main`, host, atau data produksi.
+8. **Merge/deploy sudah PASS** — `main` `6e61da0` dideploy melalui run `47260611852`; host schema
+   35 dan data tidak berubah. Sisa gate bukan kode: DELTA email asli, FCM host, dan reauth Gmail
+   host.
+9. **Deploy manual** — `6e61da0` memakai `[skip ci]`, sehingga push ke `main` tidak memicu
+   workflow; deploy dijalankan dengan `workflow_dispatch` setelah otorisasi pemilik.
 
 ## 12. Status penutupan
 
-Kandidat `9ee246a` (runtime `003b924` + tes rescan Agustus; Android `1154741`; CI run
-`47193966397` PASS) **layak diajukan** untuk merge/deploy dengan catatan:
+Rilis `9ee246a` (runtime `003b924` + tes rescan Agustus; Android `1154741`; CI run
+`47193966397` PASS) sudah di-merge ke `main` (`6e61da0`) dan dideploy ke host UAT pada
+4 Desember 2026. Deploy run `47260611852` PASS.
 
 - Semua gate statis dan runtime lokal PASS.
 - Jago live dan FCM AC11 lokal PASS pada salinan/emulator; UAT fisik Xiaomi PASS.
-- DELTA email asli dan FCM/Gmail host tetap BLOCKED dan harus dicatat sebagai batas bukti, bukan
-  kegagalan kode.
-- Merge/deploy menunggu otorisasi pemilik dengan SHA final dan lingkungan tujuan.
+- Host UAT schema 35; migrasi `034`–`035` diterapkan; Jago 2/2 aktif; data host tidak berubah;
+  endpoint publik 200; OpenAPI hash sama dengan repo.
+- DELTA email asli, FCM host, dan reauth Gmail host tetap BLOCKED. Ini adalah batas bukti
+  lingkungan, bukan kegagalan kode atau deploy.
+- Tidak ada rollback yang dijalankan. Backup pra-migrasi dan binary `.prev` tersedia bila
+  diperlukan.
 
 ## 13. Perintah reproduksi ringkas
 
@@ -328,6 +389,18 @@ DATA_ENCRYPTION_KEY="$(openssl rand -base64 32)" DATA_KEY_VERSION=1 \
 JWT_SECRET="final-smoke-jwt-secret-at-least-32-characters" \
 JWT_ISSUER=pam-api JWT_AUDIENCE=pam-android /tmp/pam-api
 ```
+
+```bash
+# Host UAT pasca-deploy
+host=https://pam-70-153-86-163.sslip.io
+for path in healthz readyz docs openapi.json; do curl -fsS "$host/$path" >/dev/null; done
+curl -fsS "$host/openapi.json" | shasum -a 256
+gh run view 47260611852
+```
+
+Verifikasi database host memakai helper read-only pada branch operasi sementara (run
+`47261721412`) karena host memakai libSQL remote; helper hanya SELECT/PRAGMA dan kredensial tidak
+dicetak. Branch operasi sudah dihapus setelah verifikasi.
 
 ```bash
 # Android

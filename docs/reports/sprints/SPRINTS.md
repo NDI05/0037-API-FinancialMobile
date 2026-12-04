@@ -231,7 +231,7 @@ Bukti: [`LIVE_CLOSURE_2026-12-03.md`](../evidence/LIVE_CLOSURE_2026-12-03.md),
 | Tap FR-106 | SystemUI meluncurkan `com.pam.recap.action.OPEN_TRANSACTIONS`; action yang sama membuka layar Transaksi setelah sesi valid. | PASS dengan catatan |
 | Build/QA | `gofmt`, `build`, `vet`, `test ./... -count=1`, migrasi, OpenAPI, dan smoke 4 endpoint 200 PASS pada `73fcea3`. | PASS |
 | Push/CI | Branch `02ef1ba` di-push; CI run `47173045060` PASS (`go vet`, `go test`, `go build`). | PASS |
-| Merge/deploy | `main`/host UAT masih `24d22ec`; migrasi `034`/`035` belum diterapkan di host. | Menunggu otorisasi |
+| Merge/deploy | Status akhir ada di bagian **Penutupan kandidat rilis** di bawah: `main` `6e61da0`, deploy run `47260611852`, migrasi host PASS. | PASS |
 
 Bukti: [`LIVE_JAGO_ACTIVATION_2026-12-04.md`](../evidence/LIVE_JAGO_ACTIVATION_2026-12-04.md),
 [`LIVE_FCM_AC11_2026-12-04.md`](../evidence/LIVE_FCM_AC11_2026-12-04.md), dan
@@ -248,12 +248,16 @@ Bukti: [`LIVE_JAGO_ACTIVATION_2026-12-04.md`](../evidence/LIVE_JAGO_ACTIVATION_2
 | Migrasi dan retensi | Fresh 35; upgrade `033`→`035` dan `034`→`035`; boot kedua no-op; data UAT, cursor DELTA, dan 827 job DELTA tetap; 2 job Agustus `COMPLETE`; tes rescan Agustus PASS. | PASS |
 | QRIS bertip | Parser menahan tip positif (`UNRESOLVED`/`FeeTotalMismatch`, nominal 0, tanpa baris). | PASS penolakan |
 | DELTA | Siklus kosong `0/0/0/0` `COMPLETE`; tidak ada email bank baru. | PASS siklus kosong / BLOCKED live |
-| FCM host | Host belum memiliki `FCM_ENABLED=true`, kredensial pengirim, dan registrasi perangkat; dua koneksi Gmail `needs_reauth`. | BLOCKED |
-| Merge/deploy | `main`/host UAT masih `24d22ec`; migrasi `034`/`035` belum diterapkan di host. | Menunggu otorisasi |
+| FCM host | `FCM_ENABLED` tidak diset, kredensial pengirim dan registrasi perangkat tidak ada; `GMAIL_ENABLED=true` dengan 2 koneksi `needs_reauth`. | BLOCKED |
+| Merge `main` | Fast-forward `24d22ec..6e61da0`; `main` sekarang `6e61da0`. | PASS |
+| Deploy host | Run `47260611852` (`workflow_dispatch`) pada `6e61da0`; `deployed_ok`; endpoint publik 200. | PASS |
+| Migrasi host | Schema 35; `bank_id` dan indeks scope ada; Jago 2/2 aktif; source 7/7 aktif. | PASS |
+| Verifikasi host | 1.619 transaksi/4 user/79 import job/0 bank; 827 DELTA; 2 job Agustus; `integrity=ok`; binary host sama dengan build bersih `6e61da0`. | PASS |
+| Backup pra-migrasi | `pre-035-20261203T190142Z.db` ada; SHA-256 `6749315e…1db8`. | PASS |
 
 Bukti: [`QA_RELEASE_READINESS_2026-12-04.md`](../evidence/QA_RELEASE_READINESS_2026-12-04.md),
 [`LIVE_JAGO_ACTIVATION_2026-12-04.md`](../evidence/LIVE_JAGO_ACTIVATION_2026-12-04.md), dan
 [`LIVE_FCM_AC11_2026-12-04.md`](../evidence/LIVE_FCM_AC11_2026-12-04.md).
 
-Sisa gate rilis: satu email bank asli untuk membuktikan DELTA live, konfigurasi FCM host dan
-reautentikasi Gmail host, serta otorisasi merge/deploy ke `main`/`deploy-host`.
+Sisa gate rilis: satu email bank asli untuk membuktikan DELTA live, konfigurasi FCM host, dan
+reautentikasi Gmail host. Merge/deploy/migrasi host sudah PASS; tidak ada rollback.
