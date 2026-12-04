@@ -261,3 +261,52 @@ Bukti: [`QA_RELEASE_READINESS_2026-12-04.md`](../evidence/QA_RELEASE_READINESS_2
 
 Sisa gate rilis: satu email bank asli untuk membuktikan DELTA live, konfigurasi FCM host, dan
 reautentikasi Gmail host. Merge/deploy/migrasi host sudah PASS; tidak ada rollback.
+
+### Verifikasi QA independen — 4 Desember 2026 WIB
+
+Verifikasi ulang host pada 07:23Z–07:45Z mengubah status gate pagi:
+
+| Gate | Status terbaru | Bukti ringkas |
+| --- | --- | --- |
+| Gmail tester | **PASS** | `connected=true`, `needs_reauth=false`, 39 BACKFILL `COMPLETE`, 13/13 bulan. |
+| Jago QRIS host | **PASS** (46 email ditahan) | 102 / 1.778.565.900; 102/102 cocok; 102/102 tip nol. |
+| Jago Transfer host | **PASS** (3 email ditahan) | 160 / 14.880.421.400; 160/160 cocok; tanpa baris biaya/ganda. |
+| Replay no-growth | **PASS**; duplikat Jago **NOT RUN** | 202; job `0/0/0/0`; total tetap 1.255 / 52.244.871.000. |
+| Konsistensi Mandiri | **PASS** (baris lama) | BI_FAST 104 / 28.034.502.500; QRIS 12 / 161.063.200 tidak berubah. |
+| DELTA email asli | **FAIL** (fix siap, host belum deploy) | 5 siklus kosong PASS; 4 notifikasi Mandiri `06:16–07:41Z` tidak masuk ledger. Akar masalah adapter history Gmail ditemukan dan diperbaiki di kode dengan tes regresi. |
+| FCM host | **BLOCKED**; AC11/FR-106 **NOT RUN** | 0 key `FCM_*`; 0 device aktif; 0 event/delivery/preferensi. |
+
+Bukti: [`QA_RELEASE_READINESS_2026-12-04.md`](../evidence/QA_RELEASE_READINESS_2026-12-04.md) §14.
+Tindakan pemilik: setujui deploy/restart dan pemulihan sempit empat email DELTA, sediakan
+kredensial FCM dan device aktif, serta build/install APK Xiaomi dengan `PAM_FIREBASE_*` dan URL
+host. Akar masalah DELTA: `GoogleProvider.History` membaca `messagesAdded[].id`, padahal Gmail
+mengirim `messagesAdded[].message.id`; perbaikan dan dua tes regresi ada di worktree, host masih
+binary lama `6e61da0`.
+
+### Penutupan DELTA dan FCM host — 4 Desember 2026 WIB (11:32Z–11:57Z)
+
+| Gate | Status | Bukti ringkas |
+| --- | --- | --- |
+| Deploy parser fix | **PASS** | Binary `b8c4dd20…67400`; backup `pam-api.pre-parser-fix`; service `11:32:35Z`; health/ready 200; OpenAPI `8c47632b…1739`; schema 35. |
+| Akar masalah kedua DELTA | **PASS** | Label `Jam` tidak dikenali; tes regresi gagal `00:00 WIB`, lulus `13:26:15 WIB`; suite penuh PASS. |
+| Pemulihan DELTA | **PASS** | `gsj_753daebd…1ea4` `seen=15/imported=3/duplicate=0/skipped=12`; total 1.258 / 52.278.171.000; tiga QRIS dikoreksi ke `06:26:12Z`, `07:37:33Z`, `07:41:31Z`. |
+| Email bank baru | **PASS** | Mandiri QRIS `11:56:07Z` tepat satu baris, 20.000.000 minor, metode QRIS; Jago QRIS `11:33:00Z` tepat satu baris, 1.500.000 minor. |
+| Replay dedupe | **PASS** | Final `seen=21/imported=0/duplicate=5/skipped=16`; total tetap **1.260 / 52.299.671.000** (snapshot 11:57Z); cursor `3629984`. |
+| FCM host | **PASS bukti lead + QA** | 3 key, project `pam-recap`; APK `9060da47…6396`; 1 device aktif; preferensi `enabled=true`; 3 event/3 delivery `SENT` (snapshot 11:57Z; 4/4 setelah email 12:03Z). |
+| AC11 foreground | **PASS** | Host `11:45:35Z`; notifikasi `4201` diperbarui `11:45:36Z` saat app foreground. |
+| AC11 background | **PASS** | Host `11:46:05Z`; `FCM-Notification:482748923` `11:46:06Z`; tap membuka layar Transaksi. |
+| AC11 killed | **PASS** | Proses mati; host `11:50:05Z`; notifikasi `FCM-Notification:482991525` `11:50:06Z`; routing `OPEN_TRANSACTIONS` membuka Transaksi. |
+| FR-106 | **PASS** | Tap notifikasi background membuka **Transaksi / Desember 2026 / Semua**; routing dari proses mati juga PASS. |
+| Opt-out / opt-in | **PASS** | Opt-out `11:54:41Z`: delivery tetap `PENDING`, tanpa `sent_at`; opt-in `11:55:41Z`: host `SENT` `11:56:05Z`, notifikasi baru `11:56:06Z`. |
+| Replay notifikasi | **PASS** | Setelah replay, event/delivery tetap 3/3 `SENT`, `sent_at` tidak berubah; tidak ada notifikasi kedua. |
+| Email pasca-jendela | **PASS** | Mandiri QRIS diterima `12:03:52Z`, body `12:03:48Z`, tepat satu baris 100 minor; event `SENT` `12:06:05Z`; total **1.261 / 52.299.671.100**; cursor `3630182`. |
+| QA independen (read-only) | **PASS data/delivery; AC11/FR-106 lead-only** | QA mengonfirmasi binary, OpenAPI, skema, env FCM, empat baris target, replay, job, agregat, APK, izin, dan 4/4 delivery `SENT`; UI AC11/FR-106 tidak dijalankan ulang karena batas read-only. |
+
+Status: **PASS bukti lead + QA** untuk DELTA email asli dan delivery FCM host; **PASS bukti lead
+yang ditinjau QA** untuk AC11/FR-106 (UI tidak diuji ulang independen). Source fix commit `1327d8c`
+(parent `6a002b7`); binary host dibangun dari worktree sebelum commit (`vcs.modified=true`). Bukti:
+[`QA_RELEASE_READINESS_2026-12-04.md`](../evidence/QA_RELEASE_READINESS_2026-12-04.md) §14.13.
+
+## Draf README API — 4 Desember 2026 WIB
+
+[README API](../../../README.md) menampilkan dua gambar Swagger lokal, progres mingguan, dan ringkasan sprint. Siap ditinjau pada tahap R-04 sebelum SRS Lock. Hasil uji lokal tercatat pada [progres backend](../progress/PROGRESS.md#progres-backend--log-harian).
