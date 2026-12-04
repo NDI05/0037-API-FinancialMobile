@@ -756,5 +756,6 @@ lead + QA**; delivery FCM host **PASS bukti lead + QA**; AC11/FR-106 **PASS bukt
 ditinjau QA** (UI tidak dijalankan ulang karena batas read-only). Source fix ter-commit sebagai
 `1327d8c` (parent `6a002b7`); binary host dibangun dari worktree yang sama sebelum commit sehingga
 `vcs.revision=6a002b7` dan `vcs.modified=true`. Provenance-nya adalah parent tersebut ditambah
-patch commit `1327d8c`, bukan build dari source lain. Angka snapshot `11:57Z` dan `12:20Z`
-dibedakan; lihat juga R-03.
+patch commit `1327d8c`, bukan build dari source lain. Commit source `1327d8c` dan commit bukti
+`9dfbbeb` sudah dipush ke `feat/finance-mobile-live-closure`; ref remote `9dfbbeb` terverifikasi.
+Angka snapshot `11:57Z` dan `12:20Z` dibedakan; lihat juga R-03.
