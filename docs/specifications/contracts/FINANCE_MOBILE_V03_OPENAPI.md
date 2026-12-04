@@ -129,16 +129,16 @@ sesudah callback. Jika koneksi membutuhkan persetujuan ulang, ulangi alur izin G
 `POST /v1/gmail/sync` menjadwalkan pekerjaan secara asinkron. Periksa status dan
 hasil transaksi setelah worker berjalan.
 
-| Cakupan | Bukti saat ini |
+| Cakupan | Bukti UAT 4 Desember 2026 |
 | --- | --- |
-| OAuth Gmail | Koneksi `18090` `ACTIVE`/`idle` tanpa reauth; private matching Jago memakai mailbox live yang sama. |
-| Mandiri QRIS | Backfill dan replay pernah lulus pada Gmail live. Uji terbaru membutuhkan consent ulang. |
-| Mandiri BI-FAST dan BRI QRIS/TRANSFER/BI_FAST | Impor dan replay lulus dengan fixture. Uji mailbox live masih terbuka. |
-| Jago QRIS | 8 baris Desember 2026 (total agregat 129.550.000 minor), replay 18/0/8/10, private matching 8/8. Migrasi `034` mengaktifkan source (`active=1`) pada kandidat dan host UAT setelah deploy. Tip positif ditolak sebagai `UNRESOLVED`/`FeeTotalMismatch`, nominal 0; bukti total debit live belum tersedia. |
-| Jago TRANSFER | 16 baris November 2026 (total agregat 930.511.900 minor), replay 87/0/16/71, private matching 16/16, OI-25 dan pengecualian PASS. Migrasi `034` mengaktifkan source (`active=1`) pada kandidat dan host UAT setelah deploy. |
-| DELTA | Tiga job baru `0/0/0/0` `COMPLETE` dalam 31 menit observasi; 971 transaksi tetap. Impor dari email bank asli belum terbukti (siklus kosong). |
-| FCM | Pengiriman live dari fixture Gmail sintetis: 3 event `DELTA`, 3 delivery `SENT` dengan provider ref, notifikasi generik tampil di channel `pam_transaction_new`. Replay, restart, retry, dan klaim paralel PASS. Pemicu email bank asli belum terbukti. Host UAT belum mengaktifkan FCM (`FCM_ENABLED`, kredensial pengirim, registrasi perangkat). |
-| Host UAT | `https://pam-70-153-86-163.sslip.io` menjalankan `main` `6e61da0` (kode `9ee246a`) setelah deploy run `47260611852`; schema 35; health/readiness/OpenAPI/docs 200 dan OpenAPI identik dengan repo. Data host tetap 1.619 transaksi/4 user/79 import job/0 bank; Jago 2/2 aktif; 2 job Agustus `COMPLETE`. Dua koneksi Gmail host `ACTIVE` dengan `needs_reauth`; FCM host belum aktif (`FCM_ENABLED` tidak diset). |
+| OAuth Gmail | Koneksi akun tester dan backfill terverifikasi. Izin baca Gmail merupakan alur terpisah dari autentikasi Google. |
+| Mandiri | QRIS dan BI-FAST pada templat yang didukung. QRIS live setelah perbaikan DELTA terverifikasi. |
+| BRI | QRIS, transfer sesama BRI dan transfer antarbank pada templat yang didukung. Matriks fixture mencakup QRIS, TRANSFER, dan BI_FAST. |
+| Jago | QRIS dan transfer keluar pada templat yang tervalidasi. QRIS tip positif dan email tanpa atribut wajib tetap ditahan. |
+| DELTA | Impor email asli dan deduplikasi lulus pemeriksaan lead dan QA. |
+| FCM | Pengiriman host dikonfirmasi lead dan QA. AC11 dan FR-106 memakai bukti uji Xiaomi oleh lead yang ditinjau QA. |
+
+Bukti operasional terperinci tercatat di [QA rilis v0.3](../../reports/evidence/QA_RELEASE_READINESS_2026-12-04.md#142-status-gate). Kontrak HTTP tidak berubah pada perbaikan DELTA.
 
 Kontrak terperinci tersedia di [Google SSO](GOOGLE_SSO_CONTRACT.md),
 [Bank dan onboarding](BANK_ONBOARDING_CONTRACT.md), serta [Gmail API](GMAIL_API_CONTRACT.md).
