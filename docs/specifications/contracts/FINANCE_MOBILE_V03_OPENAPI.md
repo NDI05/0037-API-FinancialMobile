@@ -8,6 +8,14 @@ menambah tes rescan Agustus). Host uji tersedia secara lokal dan host UAT; bukti
 [`QA_RELEASE_READINESS_2026-12-04.md`](../../reports/evidence/QA_RELEASE_READINESS_2026-12-04.md)
 dan [`LIVE_CLOSURE_2026-12-03.md`](../../reports/evidence/LIVE_CLOSURE_2026-12-03.md).
 
+## Rujukan SRS Lock
+
+Spesifikasi pada branch dokumentasi melengkapi delapan operasi dari handler runtime.
+Perubahan mencakup payload impor dan kategorisasi, parameter state pada OAuth fixture,
+serta format Pub/Sub dan OIDC. Respons JSON yang sebelumnya generik kini memiliki skema
+berdasarkan field handler, termasuk status dan sinkronisasi Gmail. Cakupan tetap 48
+path dan 61 operasi. Rilis host UAT yang dirujuk adalah `4d025dc`.
+
 ## Lokasi
 
 | Artefak | Lokasi |

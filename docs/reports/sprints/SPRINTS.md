@@ -1,5 +1,7 @@
 ## Progres mingguan (Weekly Progress)
 
+**SRS Lock, 4 Desember 2026 WIB.** [Kontrak OpenAPI](../../specifications/contracts/FINANCE_MOBILE_V03_OPENAPI.md) yang dilengkapi dan [README API](../../../README.md) tersedia pada branch dokumentasi. Suite Go serta lint struktur OpenAPI lulus. Rilis host UAT dirujuk melalui `4d025dc`.
+
 > Detail sprint adalah snapshot pada masa commit terkait; untuk status terkini gunakan README dan log harian.
 > **Direkonstruksi dari riwayat Git** — minggu dihitung Senin–Minggu, tanggal **WIB**. Riwayat
 > repo ini dimulai 21 November 2026 dan berdiri sendiri sejak 24 November 2026. Status tiap poin
