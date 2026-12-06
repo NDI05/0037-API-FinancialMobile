@@ -327,3 +327,23 @@ Branch `work/sprint5-api`, commit `174f92e`; remote ref terverifikasi. Merge/dep
 Keputusan Lead yang menunggu: kewajiban `sourceRef` pada kandidat impor Android atau penolakan
 `EMAIL` tanpa `sourceRef`. Bukti audit read-only ada di
 [`DUPLICATE_IMPORT_AUDIT.md`](../../operations/DUPLICATE_IMPORT_AUDIT.md).
+
+## Sprint 5 — Backend R-08 — 6 Desember 2026 WIB
+
+Branch `work/sprint5-r08`, commit `5c7bbb9`; lane API digabung ke `work/sprint5-integration`
+`34a569b`. Remote ref terverifikasi. Merge/deploy/sweep host NOT RUN.
+
+| Gate | Status | Bukti ringkas |
+| --- | --- | --- |
+| Sweep seluruh data owner | **PASS** | Satu transaksi per owner; seluruh tabel owner-bound dihapus; `bank_catalog`/`bank_import_sources` tetap; `users` `DELETED` tanpa `display_name`, `deletion_requests` + receipt, consent, dan agregat `scope='*'` dipertahankan. |
+| Siklus dan receipt | **PASS** | `202` → `PENDING` → `COMPLETED`; sesi/refresh token dicabut; `COMPLETED` hanya setelah delete sukses; replay idempoten; receipt tetap terbaca. |
+| Guard worker | **PASS** | Cek owner `ACTIVE` pada klaim/listing Gmail, sebelum provider, saat simpan, due notification, dan `NotifyImported`; job queued/claimed tidak menulis setelah deletion. |
+| Jadwal sweep | **PASS (kode/tes)** | `cmd/sweep --dry-run|--once`; worker in-process default off, tick pertama report-only, sweep destruktif setelah interval. |
+| Isolasi dua pemilik | **PASS** | Owner A terhapus, owner B utuh; concurrent worker tepat satu pemenang; rollback owner gagal tidak menandai `COMPLETED`. |
+| Katalog bersama | **PASS** | Inventaris tes memastikan `bank_catalog` dan `bank_import_sources` tidak ikut terhapus. |
+| Verifikasi | **PASS** | `go vet ./...` dan `go test ./... -count=1` PASS pada `5c7bbb9` dan integrasi `34a569b`. |
+| Live `COMPLETED` | **BLOCKED** | Belum ada akun Google uji kosong; host belum memakai branch integrasi. |
+| Sweep host / data nyata | **NOT AUTHORIZED** | Wajib preflight agregat `PENDING`, laporan dampak, dan otorisasi pemilik. |
+
+Runbook: [`DELETION_SWEEP.md`](../../operations/DELETION_SWEEP.md). Matriks data:
+[`R08_DELETION_MATRIX_2026-12-06.md`](../evidence/R08_DELETION_MATRIX_2026-12-06.md).
