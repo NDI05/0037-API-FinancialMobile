@@ -214,7 +214,7 @@ type TransactionPage struct {
 // scanned row, so a caller can continue a long search instead of silently losing matches.
 const searchScanWindow = 2000
 
-func (s *Store) ListTransactions(ctx context.Context, ownerID, monthID, categoryID, direction, source, bankID, q string, limit int, cursor string) (TransactionPage, error) {
+func (s *Store) ListTransactions(ctx context.Context, ownerID, monthID, day, categoryID, direction, source, bankID, q string, limit int, cursor string) (TransactionPage, error) {
 	if limit <= 0 {
 		limit = 50
 	}
@@ -222,18 +222,35 @@ func (s *Store) ListTransactions(ctx context.Context, ownerID, monthID, category
 		limit = 100
 	}
 	q = NormalizeSearchTerm(q)
-	start, end, err := ParseMonth(monthID)
+	monthStart, monthEnd, err := ParseMonth(monthID)
 	if err != nil {
 		return TransactionPage{}, err
 	}
+	start, end := monthStart, monthEnd
 	// The boundary month is partially retained: clamp the query start to the rolling window so a
 	// list never returns rows the policy has already expired.
 	window := retention.NewWindow(s.clock())
-	if err := window.ValidateMonth(start, end); err != nil {
+	if err := window.ValidateMonth(monthStart, monthEnd); err != nil {
 		return TransactionPage{}, err
 	}
+	if day != "" {
+		dayStart, dayEnd, err := ParseDay(day)
+		if err != nil {
+			return TransactionPage{}, err
+		}
+		// A day outside its month would silently widen or narrow the query to another period.
+		if monthIDFor(dayStart) != monthID {
+			return TransactionPage{}, fmt.Errorf("day must fall inside month %s", monthID)
+		}
+		// A partially retained boundary month can contain days before the rolling window. Reject
+		// the day instead of returning an empty page that looks like "no transactions".
+		if err := window.ValidateEventAt(dayStart); err != nil {
+			return TransactionPage{}, err
+		}
+		start, end = dayStart, dayEnd
+	}
 	start = window.ClampMonthStart(start)
-	scope := cursorScope(ownerID, monthID, categoryID, direction, source, bankID, q)
+	scope := cursorScope(ownerID, monthID, day, categoryID, direction, source, bankID, q)
 	args := []any{ownerID, start.UnixMilli(), end.UnixMilli()}
 	sqlText := `SELECT t.id, t.owner_id, COALESCE(t.category_id, ''), COALESCE(c.code, ''),
 		COALESCE(c.kind, 'UNCATEGORIZED'), t.direction, t.source, COALESCE(t.bank_id, ''),
@@ -741,12 +758,16 @@ func transactionMatches(t Transaction, q string) bool {
 	return strings.Contains(strings.ToLower(string(attributes)), needle)
 }
 
-// cursorScope binds a cursor to the exact query that produced it: owner, month and every filter
-// that changes the result set. The q text is hashed, not embedded, so a cursor never echoes a
-// private search term.
-func cursorScope(ownerID, monthID, categoryID, direction, source, bankID, q string) string {
+// cursorScope binds a cursor to the exact query that produced it: owner, month, day and every
+// filter that changes the result set. The q text is hashed, not embedded, so a cursor never echoes
+// a private search term.
+func cursorScope(ownerID, monthID, day, categoryID, direction, source, bankID, q string) string {
 	parts := []string{ownerID, monthID, categoryID, direction, source}
-	// Omitting the bank keeps cursors issued before the bank dimension valid.
+	// Omitting an empty dimension keeps cursors issued before that dimension valid. day and bank
+	// have disjoint value shapes (YYYY-MM-DD vs ub_...), so their positions cannot collide.
+	if day != "" {
+		parts = append(parts, day)
+	}
 	if bankID != "" {
 		parts = append(parts, bankID)
 	}

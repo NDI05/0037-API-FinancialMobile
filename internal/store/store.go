@@ -195,3 +195,31 @@ func ParseMonth(raw string) (time.Time, time.Time, error) {
 	end := start.AddDate(0, 1, 0)
 	return start.UTC(), end.UTC(), nil
 }
+
+// ParseDay validates a canonical YYYY-MM-DD WIB calendar date and returns its half-open
+// [00:00, 24:00) range in UTC. A date that time.Date would normalize (for example 2026-02-30)
+// is rejected instead of silently becoming another day.
+func ParseDay(raw string) (time.Time, time.Time, error) {
+	if len(raw) != 10 || raw[4] != '-' || raw[7] != '-' {
+		return time.Time{}, time.Time{}, fmt.Errorf("day must be YYYY-MM-DD")
+	}
+	for i, r := range raw {
+		if i == 4 || i == 7 {
+			continue
+		}
+		if r < '0' || r > '9' {
+			return time.Time{}, time.Time{}, fmt.Errorf("day must be YYYY-MM-DD")
+		}
+	}
+	year, _ := strconv.Atoi(raw[:4])
+	month, _ := strconv.Atoi(raw[5:7])
+	day, _ := strconv.Atoi(raw[8:])
+	if month < 1 || month > 12 || day < 1 || day > 31 {
+		return time.Time{}, time.Time{}, fmt.Errorf("day must be YYYY-MM-DD")
+	}
+	start := time.Date(year, time.Month(month), day, 0, 0, 0, 0, jakartaLocation)
+	if start.Format("2006-01-02") != raw {
+		return time.Time{}, time.Time{}, fmt.Errorf("day must be YYYY-MM-DD")
+	}
+	return start.UTC(), start.AddDate(0, 0, 1).UTC(), nil
+}

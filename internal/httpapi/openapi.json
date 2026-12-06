@@ -50,7 +50,7 @@
         "description": "Legacy compatibility path. Disabled with 404 when AUTH_PASSWORD_ENABLED=false; production always requires Google SSO and disables this route.",
         "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "required": ["email", "password", "displayName"], "properties": {"email": {"type": "string", "format": "email", "example": "synthetic@example.test"}, "password": {"type": "string", "format": "password"}, "displayName": {"type": "string", "example": "Synthetic User"}}}}}},
         "responses": {
-          "201": {"description": "Account created", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AuthSession"}}}},
+          "201": {"description": "Account created; returns the account identity only, never tokens", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccountCreated"}}}},
           "400": {"$ref": "#/components/responses/BadRequest"},
           "404": {"description": "Not found when AUTH_PASSWORD_ENABLED=false (always in production)"},
           "409": {"$ref": "#/components/responses/Conflict"}
@@ -301,7 +301,18 @@
       "get": {
         "tags": ["Transactions"], "operationId": "listTransactions",
         "summary": "List transactions for a month with bank/category/direction/source/search filters",
-        "parameters": [{"$ref": "#/components/parameters/Month"}, {"$ref": "#/components/parameters/BankId"}, {"name": "categoryId", "in": "query", "schema": {"type": "string"}}, {"name": "direction", "in": "query", "schema": {"type": "string", "enum": ["CREDIT", "DEBIT"]}}, {"name": "source", "in": "query", "schema": {"type": "string", "enum": ["MANUAL", "EMAIL"]}}, {"$ref": "#/components/parameters/SearchQ"}, {"$ref": "#/components/parameters/Limit"}, {"$ref": "#/components/parameters/Cursor"}],
+        "description": "month is required. day is an optional Asia/Jakarta (WIB, UTC+7) calendar date that must fall inside month and the rolling one-year retention window; it filters server-side before pagination. A malformed day, a day outside month, or a day outside retention answers 400 invalid_request. The search envelope is unchanged: scanned counts the rows inspected for this page inside the selected period, and a full page still stops after limit+1 decrypted matches. A cursor is bound to month, day, and every filter, so reusing it under another scope answers 400 invalid_cursor.",
+        "parameters": [
+          {"$ref": "#/components/parameters/Month"},
+          {"$ref": "#/components/parameters/Day"},
+          {"$ref": "#/components/parameters/BankId"},
+          {"name": "categoryId", "in": "query", "schema": {"type": "string"}},
+          {"name": "direction", "in": "query", "schema": {"type": "string", "enum": ["CREDIT", "DEBIT"]}},
+          {"name": "source", "in": "query", "schema": {"type": "string", "enum": ["MANUAL", "EMAIL"]}},
+          {"$ref": "#/components/parameters/SearchQ"},
+          {"$ref": "#/components/parameters/Limit"},
+          {"$ref": "#/components/parameters/Cursor"}
+        ],
         "responses": {
           "200": {"description": "Page", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/TransactionPage"}, "example": {"items": [{"id": "tx_synthetic", "bankId": "ub_synthetic", "methodCode": "QRIS", "direction": "DEBIT", "amountMinor": 55000, "currency": "IDR", "eventAt": "2026-11-10T04:00:00Z", "monthId": "2026-11"}], "nextCursor": null, "search": {"scanned": 1, "truncated": false}}}}}, 
           "400": {"$ref": "#/components/responses/BadRequest"},
@@ -377,16 +388,49 @@
       "post": {"tags": ["Import jobs"], "operationId": "importBatch", "summary": "Submit one import batch", "parameters": [{"$ref": "#/components/parameters/IdPath"}], "responses": {"200": {"description": "Batch result", "content": {"application/json": {"schema": {"type": "object"}}}}, "400": {"$ref": "#/components/responses/BadRequest"}}}
     },
     "/v1/category-jobs": {
-      "post": {"tags": ["Category jobs"], "operationId": "createCategoryJobs", "summary": "Classify selected transactions", "responses": {"200": {"description": "Job", "content": {"application/json": {"schema": {"type": "object"}}}}, "400": {"$ref": "#/components/responses/BadRequest"}}}
+      "post": {
+        "tags": ["Category jobs"], "operationId": "createCategoryJobs",
+        "summary": "Classify selected transactions now",
+        "description": "Explicit user action for at most 5 transactions. This is the only path that resets a FAILED job to PENDING and re-attempts it, still under the same consent, cost-ceiling and drain-window gates. A concurrent tap replays the existing job instead of calling the provider twice. A job in CLASSIFIED or NEEDS_REVIEW is returned unchanged.",
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/CategoryJobsRequest"}}}},
+        "responses": {
+          "200": {"description": "Jobs after the attempt", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/CategoryJobsResponse"}}}},
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "403": {"description": "consent_required", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "429": {"description": "budget_exhausted; every returned job is terminal FAILED", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/CategoryBudgetExhausted"}}}},
+          "503": {"$ref": "#/components/responses/ServiceUnavailable"}
+        }
+      }
     },
     "/v1/category-jobs/{id}": {
-      "get": {"tags": ["Category jobs"], "operationId": "getCategoryJob", "summary": "Read a category job", "parameters": [{"$ref": "#/components/parameters/IdPath"}], "responses": {"200": {"description": "Job", "content": {"application/json": {"schema": {"type": "object"}}}}, "404": {"$ref": "#/components/responses/NotFound"}}}
+      "get": {"tags": ["Category jobs"], "operationId": "getCategoryJob", "summary": "Read a category job and its terminal state", "parameters": [{"$ref": "#/components/parameters/IdPath"}], "responses": {"200": {"description": "Job", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/CategoryJob"}}}}, "404": {"$ref": "#/components/responses/NotFound"}}}
     },
     "/v1/category-jobs/enqueue": {
-      "post": {"tags": ["Category jobs"], "operationId": "enqueueCategoryJobs", "summary": "Queue uncategorized transactions without calling a provider", "responses": {"200": {"description": "Queue state", "content": {"application/json": {"schema": {"type": "object"}}}}, "400": {"$ref": "#/components/responses/BadRequest"}}}
+      "post": {
+        "tags": ["Category jobs"], "operationId": "enqueueCategoryJobs",
+        "summary": "Queue uncategorized transactions without calling a provider",
+        "description": "Records at most 50 eligible transactions as PENDING; no provider is called. Enqueue uses ON CONFLICT DO NOTHING, so an existing PENDING, RUNNING, CLASSIFIED, NEEDS_REVIEW or FAILED job is never reset: in particular a FAILED job stays FAILED and is not retried by the queue. A row enqueued during an open window is due at the next drain window.",
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/CategoryEnqueueRequest"}}}},
+        "responses": {
+          "200": {"description": "Queue counts after filtering", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/CategoryEnqueueResponse"}}}},
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "403": {"description": "consent_required", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+          "503": {"$ref": "#/components/responses/ServiceUnavailable"}
+        }
+      }
     },
     "/v1/category-jobs/drain": {
-      "post": {"tags": ["Category jobs"], "operationId": "drainCategoryQueue", "summary": "Process the owner's queue within the 2-hour target", "responses": {"200": {"description": "Drain result", "content": {"application/json": {"schema": {"type": "object"}}}}, "429": {"$ref": "#/components/responses/TooManyRequests"}}}
+      "post": {
+        "tags": ["Category jobs"], "operationId": "drainCategoryQueue",
+        "summary": "Process the owner's due category queue within the 2-hour target",
+        "description": "Processes only PENDING jobs whose durable due time has been reached; FAILED jobs are not retried here. An early poll answers state=not_due and an empty queue answers state=empty, both without a provider call. Provider calls are bounded per cycle, so an over-budget cycle answers budget_exhausted with the remaining rows left PENDING; this endpoint never returns 429.",
+        "responses": {
+          "200": {"description": "Drain result", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/CategoryDrainResponse"}}}},
+          "403": {"description": "consent_required", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+          "503": {"$ref": "#/components/responses/ServiceUnavailable"}
+        }
+      }
     },
     "/v1/analyses": {
       "post": {
@@ -474,6 +518,7 @@
       "BankIdPath": {"name": "bankId", "in": "path", "required": true, "schema": {"type": "string"}, "example": "ub_synthetic"},
       "DeviceIdPath": {"name": "deviceId", "in": "path", "required": true, "schema": {"type": "string"}, "example": "dev_synthetic"},
       "Month": {"name": "month", "in": "query", "required": true, "schema": {"type": "string", "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])$"}, "example": "2026-11"},
+      "Day": {"name": "day", "in": "query", "required": false, "schema": {"type": "string", "format": "date", "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$"}, "description": "Optional Asia/Jakarta (WIB, UTC+7) calendar day YYYY-MM-DD. Must fall inside month and the rolling one-year retention window. Filters before pagination and is part of the cursor scope.", "example": "2026-11-13"},
       "MonthPath": {"name": "monthID", "in": "path", "required": true, "schema": {"type": "string", "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])$"}, "example": "2026-11"},
       "BankId": {"name": "bankId", "in": "query", "schema": {"type": "string"}, "description": "Owner-scoped user bank id; omit for the legacy all-bank view.", "example": "ub_synthetic"},
       "SearchQ": {"name": "q", "in": "query", "schema": {"type": "string", "maxLength": 120}},
@@ -498,6 +543,7 @@
       "Error": {"type": "object", "required": ["code", "message", "retryable"], "properties": {"code": {"type": "string", "example": "invalid_bank_selection"}, "message": {"type": "string", "example": "Bank selection is invalid"}, "retryable": {"type": "boolean", "example": false}, "correlationId": {"type": "string", "example": "req_synthetic"}}},
       "AuthSession": {"type": "object", "properties": {"accessToken": {"type": "string"}, "accessExpiresAt": {"type": "string", "format": "date-time"}, "expiresAt": {"type": "string", "format": "date-time"}, "refreshToken": {"type": "string"}, "refreshExpiresAt": {"type": "string", "format": "date-time"}, "displayName": {"type": "string"}, "user": {"$ref": "#/components/schemas/SessionUser"}, "registrationRequired": {"type": "boolean"}, "sessionScope": {"type": "string", "enum": ["onboarding", "full"]}, "registrationCompletedAt": {"type": "string", "format": "date-time", "nullable": true}, "banks": {"type": "array", "items": {"$ref": "#/components/schemas/Bank"}}, "googleLinked": {"type": "boolean"}}},
       "SessionUser": {"type": "object", "properties": {"id": {"type": "string"}, "ownerId": {"type": "string"}, "email": {"type": "string"}, "displayName": {"type": "string"}, "role": {"type": "string", "example": "USER"}}},
+      "AccountCreated": {"type": "object", "required": ["ownerId", "userId", "email", "role"], "properties": {"ownerId": {"type": "string", "example": "u_synthetic"}, "userId": {"type": "string", "example": "u_synthetic"}, "email": {"type": "string", "format": "email"}, "displayName": {"type": "string", "nullable": true}, "role": {"type": "string", "example": "USER"}}},
       "Me": {"type": "object", "properties": {"displayName": {"type": "string", "nullable": true}, "role": {"type": "string", "example": "USER"}, "consents": {"type": "array", "items": {"$ref": "#/components/schemas/Consent"}}, "status": {"type": "object"}, "lastSummaryAt": {"type": "string", "format": "date-time", "nullable": true}, "lastAnalysisAt": {"type": "string", "format": "date-time", "nullable": true}, "deletionInProgress": {"type": "boolean"}, "googleLinked": {"type": "boolean"}, "registrationRequired": {"type": "boolean"}, "registrationCompletedAt": {"type": "string", "format": "date-time", "nullable": true}, "sessionScope": {"type": "string"}, "bankCount": {"type": "integer", "example": 1}}},
       "BankImportSupport": {"type": "object", "properties": {"manual": {"type": "boolean", "example": true}, "qris": {"type": "boolean"}, "transfer": {"type": "boolean"}, "biFast": {"type": "boolean"}}},
       "Bank": {"type": "object", "properties": {"bankId": {"type": "string", "example": "ub_synthetic"}, "catalogId": {"type": "string", "nullable": true}, "stableCode": {"type": "string", "nullable": true}, "displayName": {"type": "string", "example": "Bank Mandiri"}, "customName": {"type": "string", "nullable": true}, "labelSnapshot": {"type": "string", "example": "Bank Mandiri"}, "selectedAt": {"type": "string", "format": "date-time"}, "archivedAt": {"type": "string", "format": "date-time", "nullable": true}, "isActive": {"type": "boolean"}, "importSupport": {"$ref": "#/components/schemas/BankImportSupport"}}},
@@ -515,7 +561,7 @@
       "Transaction": {"type": "object", "properties": {"id": {"type": "string", "example": "tx_synthetic"}, "categoryId": {"type": "string", "nullable": true}, "categoryCode": {"type": "string"}, "categoryKind": {"type": "string"}, "direction": {"type": "string", "enum": ["CREDIT", "DEBIT"]}, "source": {"type": "string", "enum": ["MANUAL", "EMAIL"]}, "bankId": {"type": "string", "nullable": true, "example": "ub_synthetic"}, "methodCode": {"type": "string", "nullable": true, "enum": ["QRIS", "TRANSFER", "BI_FAST"]}, "amountMinor": {"type": "integer", "format": "int64", "example": 55000}, "currency": {"type": "string", "example": "IDR"}, "eventAt": {"type": "string", "format": "date-time"}, "monthId": {"type": "string", "example": "2026-11"}, "fingerprint": {"type": "string"}, "description": {"type": "string"}, "merchantLabel": {"type": "string"}, "note": {"type": "string"}, "attributes": {"type": "object"}, "isInternalTransfer": {"type": "boolean"}, "linkedRefundOf": {"type": "string", "nullable": true}, "revision": {"type": "integer"}, "createdAt": {"type": "string", "format": "date-time"}, "updatedAt": {"type": "string", "format": "date-time"}}},
       "TransactionCreate": {"type": "object", "required": ["direction", "amountMinor", "eventAt"], "properties": {"categoryId": {"type": "string"}, "direction": {"type": "string", "enum": ["CREDIT", "DEBIT"]}, "source": {"type": "string", "enum": ["MANUAL", "EMAIL"], "default": "MANUAL"}, "bankId": {"type": "string", "description": "Required for MANUAL; must be an active owner bank."}, "methodCode": {"type": "string", "enum": ["QRIS", "TRANSFER", "BI_FAST"]}, "amountMinor": {"type": "integer", "minimum": 1}, "currency": {"type": "string", "default": "IDR"}, "eventAt": {"type": "string", "format": "date-time"}, "fingerprint": {"type": "string", "maxLength": 32}, "parserVersion": {"type": "string"}, "parserConfidence": {"type": "number"}, "categoryOrigin": {"type": "string"}, "description": {"type": "string"}, "merchantLabel": {"type": "string"}, "note": {"type": "string"}, "attributes": {"type": "object"}, "isInternalTransfer": {"type": "boolean"}, "linkedRefundOf": {"type": "string"}}},
       "TransactionPatch": {"type": "object", "properties": {"categoryId": {"type": "string"}, "bankId": {"type": "string"}, "methodCode": {"type": "string", "enum": ["QRIS", "TRANSFER", "BI_FAST"]}, "description": {"type": "string"}, "merchantLabel": {"type": "string"}, "expectedFingerprint": {"type": "string"}, "sourceRef": {"type": "string"}, "note": {"type": "string"}, "attributes": {"type": "object"}, "isInternalTransfer": {"type": "boolean"}, "linkedRefundOf": {"type": "string"}, "revision": {"type": "integer"}}},
-      "TransactionPage": {"type": "object", "properties": {"items": {"type": "array", "items": {"$ref": "#/components/schemas/Transaction"}}, "nextCursor": {"type": "string", "nullable": true}, "search": {"type": "object", "properties": {"scanned": {"type": "integer"}, "truncated": {"type": "boolean"}}}}},
+      "TransactionPage": {"type": "object", "required": ["items", "nextCursor", "search"], "properties": {"items": {"type": "array", "items": {"$ref": "#/components/schemas/Transaction"}}, "nextCursor": {"type": "string", "nullable": true}, "search": {"type": "object", "required": ["scanned", "truncated"], "properties": {"scanned": {"type": "integer"}, "truncated": {"type": "boolean"}}}}},
       "PreviousMonth": {"type": "object", "properties": {"monthId": {"type": "string"}, "netMinor": {"type": "integer", "format": "int64"}, "classifiedIncomeMinor": {"type": "integer", "format": "int64"}, "classifiedExpenseMinor": {"type": "integer", "format": "int64"}, "transactionCount": {"type": "integer"}}},
       "Summary": {"type": "object", "properties": {"monthId": {"type": "string"}, "bankId": {"type": "string", "nullable": true}, "inputRevision": {"type": "integer"}, "currentRevision": {"type": "integer"}, "coverage": {"type": "string", "enum": ["COMPLETE", "PARTIAL", "EMPTY", "FAILED"]}, "freshness": {"type": "string", "enum": ["CURRENT", "STALE", "HISTORICAL"]}, "grossInflowMinor": {"type": "integer", "format": "int64"}, "grossOutflowMinor": {"type": "integer", "format": "int64"}, "netMinor": {"type": "integer", "format": "int64"}, "classifiedIncomeMinor": {"type": "integer", "format": "int64"}, "classifiedExpenseMinor": {"type": "integer", "format": "int64"}, "transactionCount": {"type": "integer"}, "manualEntryCount": {"type": "integer"}, "uncategorizedCount": {"type": "integer"}, "categorizedCount": {"type": "integer"}, "refundMinor": {"type": "integer", "format": "int64"}, "refundCount": {"type": "integer"}, "transferInMinor": {"type": "integer", "format": "int64"}, "transferOutMinor": {"type": "integer", "format": "int64"}, "transferCount": {"type": "integer"}, "categoryTotals": {"type": "array", "items": {"type": "object"}}, "previousMonth": {"$ref": "#/components/schemas/PreviousMonth"}, "payload": {"type": "object", "nullable": true}, "storedInputRevision": {"type": "integer"}, "storedCoverage": {"type": "string"}, "generatedAt": {"type": "string", "format": "date-time"}, "emailDerived": {"type": "boolean"}}},
       "AnalysisRequest": {"type": "object", "required": ["monthId", "inputRevision", "payload"], "properties": {"monthId": {"type": "string", "example": "2026-11"}, "bankId": {"type": "string", "description": "Optional bank scope; omit for the legacy all-bank analysis."}, "inputRevision": {"type": "integer"}, "payload": {"type": "object", "description": "Legacy aggregate envelope; validated but not trusted as the data source."}}},
@@ -523,7 +569,14 @@
       "NotificationPreferences": {"type": "object", "properties": {"enabled": {"type": "boolean", "example": false}, "noticeVersion": {"type": "string", "example": ""}, "updatedAt": {"type": "string", "format": "date-time", "nullable": true}}},
       "Device": {"type": "object", "properties": {"deviceId": {"type": "string", "example": "dev_synthetic"}, "installId": {"type": "string"}, "platform": {"type": "string", "enum": ["ANDROID"]}, "hasPushToken": {"type": "boolean"}, "activeAt": {"type": "string", "format": "date-time"}, "revokedAt": {"type": "string", "format": "date-time", "nullable": true}}},
       "DevicePage": {"type": "object", "properties": {"items": {"type": "array", "items": {"$ref": "#/components/schemas/Device"}}}},
-      "DeletionRequest": {"type": "object", "properties": {"id": {"type": "string"}, "state": {"type": "string", "enum": ["PENDING", "COMPLETED"]}, "slaDays": {"type": "integer", "example": 7}, "receiptToken": {"type": "string"}, "notice": {"type": "string"}, "requestedAt": {"type": "string", "format": "date-time"}, "completedAt": {"type": "string", "format": "date-time", "nullable": true}, "aggregatesDeleted": {"type": "boolean"}}}
+      "DeletionRequest": {"type": "object", "properties": {"id": {"type": "string"}, "state": {"type": "string", "enum": ["PENDING", "COMPLETED"]}, "slaDays": {"type": "integer", "example": 7}, "receiptToken": {"type": "string", "description": "Returned only by POST /v1/deletion-requests."}, "notice": {"type": "string"}, "requestedAt": {"type": "string", "format": "date-time"}, "completedAt": {"type": "string", "format": "date-time", "nullable": true}, "aggregatesDeleted": {"type": "integer", "format": "int64", "description": "Number of stored aggregate rows removed; 0 while the request is PENDING.", "example": 4}}},
+      "CategoryJobsRequest": {"type": "object", "required": ["transactionIds"], "properties": {"transactionIds": {"type": "array", "minItems": 1, "maxItems": 5, "items": {"type": "string"}}}},
+      "CategoryEnqueueRequest": {"type": "object", "required": ["transactionIds"], "properties": {"transactionIds": {"type": "array", "minItems": 1, "maxItems": 50, "items": {"type": "string"}}}},
+      "CategoryJob": {"type": "object", "required": ["id", "transactionId", "expectedRevision", "state"], "properties": {"id": {"type": "string", "example": "catjob_synthetic"}, "transactionId": {"type": "string"}, "expectedRevision": {"type": "integer"}, "state": {"type": "string", "enum": ["PENDING", "RUNNING", "CLASSIFIED", "NEEDS_REVIEW", "FAILED"]}, "categoryCode": {"type": "string"}, "confidence": {"type": "number", "format": "double"}, "provider": {"type": "string"}, "model": {"type": "string"}, "promptVersion": {"type": "string"}, "taxonomyVersion": {"type": "string"}, "reasonCode": {"type": "string"}, "errorCode": {"type": "string", "example": "provider_transient"}}},
+      "CategoryJobsResponse": {"type": "object", "required": ["jobs"], "properties": {"jobs": {"type": "array", "items": {"$ref": "#/components/schemas/CategoryJob"}}}},
+      "CategoryBudgetExhausted": {"type": "object", "required": ["error", "jobs"], "properties": {"error": {"type": "string", "enum": ["budget_exhausted"]}, "jobs": {"type": "array", "items": {"$ref": "#/components/schemas/CategoryJob"}}}},
+      "CategoryEnqueueResponse": {"type": "object", "required": ["queued", "cached", "pending"], "properties": {"queued": {"type": "integer", "description": "New PENDING rows inserted by this call."}, "cached": {"type": "integer", "description": "Rows finished from the owner's merchant cache without a provider call."}, "pending": {"type": "integer", "description": "Total PENDING jobs after this call."}}},
+      "CategoryDrainResponse": {"type": "object", "required": ["state", "drained", "pending"], "properties": {"state": {"type": "string", "enum": ["empty", "not_due", "drained", "budget_exhausted"]}, "drained": {"type": "integer"}, "pending": {"type": "integer"}, "nextDueAt": {"type": "string", "format": "date-time"}, "jobs": {"type": "array", "items": {"$ref": "#/components/schemas/CategoryJob"}}}}
     }
   }
 }

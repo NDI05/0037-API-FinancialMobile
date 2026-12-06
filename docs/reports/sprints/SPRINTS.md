@@ -310,3 +310,20 @@ yang ditinjau QA** untuk AC11/FR-106 (UI tidak diuji ulang independen). Source f
 ## Draf README API — 4 Desember 2026 WIB
 
 [README API](../../../README.md) menampilkan dua gambar Swagger lokal, progres mingguan, dan ringkasan sprint. Siap ditinjau pada tahap R-04 sebelum SRS Lock. Hasil uji lokal tercatat pada [progres backend](../progress/PROGRESS.md#progres-backend--log-harian).
+
+## Sprint 5 — Backend API & Impor — 6 Desember 2026 WIB
+
+Branch `work/sprint5-api`, commit `174f92e`; remote ref terverifikasi. Merge/deploy NOT RUN.
+
+| Gate | Status | Bukti ringkas |
+| --- | --- | --- |
+| Filter `day` FR-27 | **PASS** | `day=YYYY-MM-DD` WIB `[00:00,24:00)`, validasi bulan/retensi `400 invalid_request`, filter sebelum paginasi, `day` masuk cursor scope; `search.scanned/truncated` tetap. |
+| OpenAPI | **PASS** | `201 /v1/accounts` → `AccountCreated`; `aggregatesDeleted` integer; schema job/enqueue/drain nyata; `drain` tanpa 429; rute password tetap dev-only. |
+| Kontrak respons | **PASS** | Tes membandingkan schema dengan respons handler aktual untuk transaksi, akun, receipt, dan kategori. |
+| Dedupe 13 November | **BELUM TERBUKTI** | Tidak ada kegagalan unique index yang terbukti; bukti terlihat konsisten dengan baris manual atau impor tanpa `sourceRef`. |
+| Retry kategori | **PASS (dokumentasi + tes)** | `enqueue`+`drain` tidak menghidupkan `FAILED`; retry manual mereset ke `PENDING` dan menghabiskan satu attempt. |
+| Verifikasi | **PASS** | `go vet ./...` dan `go test ./... -count=1` PASS. |
+
+Keputusan Lead yang menunggu: kewajiban `sourceRef` pada kandidat impor Android atau penolakan
+`EMAIL` tanpa `sourceRef`. Bukti audit read-only ada di
+[`DUPLICATE_IMPORT_AUDIT.md`](../../operations/DUPLICATE_IMPORT_AUDIT.md).
