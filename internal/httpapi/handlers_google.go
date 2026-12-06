@@ -173,6 +173,9 @@ func (s *Server) googleLogin(w http.ResponseWriter, r *http.Request) {
 			correlationOf(r))
 		return
 	}
+	if s.rejectPendingDeletion(w, r, account.OwnerID) {
+		return
+	}
 	_ = s.Store.TouchGoogleIdentity(r.Context(), claims.Issuer, claims.Subject, now)
 	_ = s.Store.TouchAccount(r.Context(), account.OwnerID, now)
 	// New Google identities and legacy Google-linked accounts with no completion timestamp stay in
@@ -184,6 +187,11 @@ func (s *Server) googleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	response, err := s.issueSession(r, account, scope, now)
 	if err != nil {
+		if errors.Is(err, store.ErrDeletionInProgress) {
+			writeError(w, http.StatusForbidden, "deletion_pending",
+				"Workspace deletion is in progress", correlationOf(r))
+			return
+		}
 		s.databaseOrInternal(w, r, err)
 		return
 	}
@@ -239,6 +247,9 @@ func (s *Server) googleLink(w http.ResponseWriter, r *http.Request) {
 	if account.Status != "ACTIVE" {
 		writeError(w, http.StatusForbidden, "account_inactive", "Account is not active",
 			correlationOf(r))
+		return
+	}
+	if s.rejectPendingDeletion(w, r, account.OwnerID) {
 		return
 	}
 	var body googleTokenRequest

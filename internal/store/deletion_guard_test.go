@@ -69,6 +69,51 @@ func TestGmailStoreHidesAndRejectsClosingOwner(t *testing.T) {
 
 func (f *deletionSweepFixture) nowString() string { return nowString(f.now) }
 
+// TestClaimsStopForClosingOwner pins the two lease-acquisition statements that do not go through
+// the generic writer guard. A queued job must not be claimable once the owner has a PENDING
+// deletion, and the same must hold after the sweep marks the user DELETED.
+func TestClaimsStopForClosingOwner(t *testing.T) {
+	ctx := context.Background()
+	fixture := newDeletionSweepFixture(t, "claim-guard@example.test")
+	owner := fixture.owners[0]
+	fixture.seed(t, owner, "c")
+	gmailJob, err := fixture.store.EnsureGmailDeltaJob(ctx, owner, fixture.now,
+		fixture.now.Add(time.Hour), fixture.now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixture.requestDeletion(t, owner, "c")
+
+	if _, ok, err := fixture.store.ClaimCategoryJob(ctx, owner, "cjob_c", fixture.now,
+		CategoryLeaseDuration); err != nil || ok {
+		t.Fatalf("category claim after 202 ok=%v err=%v", ok, err)
+	}
+	if _, err := fixture.store.StartGmailSyncJob(ctx, owner, gmailJob.ID, fixture.now); !errors.Is(err,
+		ErrGmailJobNotOpen) {
+		t.Fatalf("gmail start after 202 = %v", err)
+	}
+	var categoryState string
+	if err := fixture.store.DB.QueryRowContext(ctx, `SELECT state FROM category_jobs
+		WHERE owner_id = ? AND id = 'cjob_c'`, owner).Scan(&categoryState); err != nil {
+		t.Fatal(err)
+	}
+	if categoryState != "PENDING" {
+		t.Fatalf("category job state = %s", categoryState)
+	}
+
+	if completed, err := fixture.store.SweepDeletions(ctx, fixture.now); err != nil || completed != 1 {
+		t.Fatalf("sweep completed=%d err=%v", completed, err)
+	}
+	if _, ok, err := fixture.store.ClaimCategoryJob(ctx, owner, "cjob_c", fixture.now,
+		CategoryLeaseDuration); err != nil || ok {
+		t.Fatalf("category claim after sweep ok=%v err=%v", ok, err)
+	}
+	if _, err := fixture.store.StartGmailSyncJob(ctx, owner, gmailJob.ID, fixture.now); !errors.Is(err,
+		ErrGmailJobNotOpen) {
+		t.Fatalf("gmail start after sweep = %v", err)
+	}
+}
+
 func TestNotificationStoreStopsForClosingOwner(t *testing.T) {
 	ctx := context.Background()
 	fixture := newDeletionSweepFixture(t, "notify-guard@example.test")

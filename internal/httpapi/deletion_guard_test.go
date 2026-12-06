@@ -63,6 +63,52 @@ func TestDeletionWorkerPreflightOnlyOnStart(t *testing.T) {
 	}
 }
 
+func TestDeletionPendingBlocksNewSessionsAndRefresh(t *testing.T) {
+	h := newHarness(t)
+	const email = "pending-gate@example.test"
+	h.register(email)
+	token, refresh := h.login(email)
+	status, deletion := h.request("POST", "/v1/deletion-requests", token, map[string]any{
+		"password": testPassword, "confirmation": "DELETE_WORKSPACE",
+	})
+	if status != 202 {
+		t.Fatalf("deletion request = %d %#v", status, deletion)
+	}
+
+	// The 202 promise is that financial data is blocked immediately. The old bearer must already
+	// be rejected even before the sweep runs.
+	if status, _ := h.request("GET", "/v1/me", token, nil); status != 401 {
+		t.Fatalf("old bearer after 202 = %d", status)
+	}
+
+	// A fresh password login must not mint a replacement session.
+	status, body := h.request("POST", "/v1/sessions", "", map[string]any{
+		"email": email, "password": testPassword,
+	})
+	if status != 403 || body["code"] != "deletion_pending" {
+		t.Fatalf("login after 202 = %d %#v", status, body)
+	}
+
+	// A refresh token from before the request must not rotate either. The deletion request revokes
+	// the family, so the API may answer refresh_reused instead of refresh_invalid; both are 401.
+	status, body = h.request("POST", "/v1/sessions/refresh", "", map[string]any{
+		"refreshToken": refresh,
+	})
+	if status != 401 || (body["code"] != "refresh_invalid" && body["code"] != "refresh_reused") {
+		t.Fatalf("refresh after 202 = %d %#v", status, body)
+	}
+
+	// The receipt is the one status path that intentionally works without a session.
+	receipt, _ := deletion["receiptToken"].(string)
+	if receipt == "" {
+		t.Fatal("202 did not return a receipt token")
+	}
+	if status, body := h.request("GET", "/v1/deletion-receipts/"+receipt, "", nil); status != 200 ||
+		body["state"] != "PENDING" {
+		t.Fatalf("receipt after 202 = %d %#v", status, body)
+	}
+}
+
 // TestDeletionWorkerSweepsOnScheduledTick proves the schedule, not a manual call, completes a
 // pending request once the interval elapses.
 func TestDeletionWorkerSweepsOnScheduledTick(t *testing.T) {

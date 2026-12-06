@@ -187,10 +187,15 @@ type SessionState struct {
 }
 
 func (s *Store) SessionState(ctx context.Context, sessionID, ownerID string) (SessionState, error) {
+	// A pending workspace deletion blocks financial access immediately: the old bearer may still
+	// parse, but it must not authenticate until the sweep completes. Returning ErrNotFound keeps
+	// the HTTP layer on its ordinary 401 path instead of leaking deletion state to a token holder.
 	row := s.DB.QueryRowContext(ctx, `SELECT s.owner_id, u.role, u.status, u.auth_version,
 		s.scope, s.revoked_at, s.expires_at
 		FROM auth_sessions s JOIN users u ON u.owner_id = s.owner_id
-		WHERE s.id = ? AND s.owner_id = ?`, sessionID, ownerID)
+		WHERE s.id = ? AND s.owner_id = ?
+		  AND NOT EXISTS (SELECT 1 FROM deletion_requests d
+		    WHERE d.owner_id = s.owner_id AND d.state = 'PENDING')`, sessionID, ownerID)
 	var state SessionState
 	var revoked sql.NullString
 	var expires string

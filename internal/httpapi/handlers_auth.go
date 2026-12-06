@@ -155,6 +155,9 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "forbidden", "Account is not active", correlationOf(r))
 		return
 	}
+	if s.rejectPendingDeletion(w, r, account.OwnerID) {
+		return
+	}
 	_ = s.Store.ClearLoginFailures(r.Context(), key)
 	// Legacy password accounts may predate the onboarding migration. They keep the old normal-login
 	// behavior and are completed here without inventing a bank. Google-provisioned accounts have no
@@ -170,6 +173,11 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 
 	response, err := s.issueSession(r, account, auth.ScopeFull, now)
 	if err != nil {
+		if errors.Is(err, store.ErrDeletionInProgress) {
+			writeError(w, http.StatusForbidden, "deletion_pending",
+				"Workspace deletion is in progress", correlationOf(r))
+			return
+		}
 		s.databaseOrInternal(w, r, err)
 		return
 	}
@@ -178,6 +186,13 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) issueSession(r *http.Request, account store.Account, scope string,
 	now time.Time) (sessionResponse, error) {
+	// Defense in depth: a deletion request can land between the handler's pre-check and this call.
+	// Refuse to mint tokens for an owner whose sweep is already pending.
+	if pending, err := s.Store.HasPendingDeletion(r.Context(), account.OwnerID); err != nil {
+		return sessionResponse{}, err
+	} else if pending {
+		return sessionResponse{}, store.ErrDeletionInProgress
+	}
 	family := store.NewID("fam")
 	sessionID, err := s.Store.CreateAuthSession(r.Context(), account.OwnerID, family, scope, now,
 		s.Config.JWT.RefreshTTL)
@@ -242,6 +257,13 @@ func (s *Server) refresh(w http.ResponseWriter, r *http.Request) {
 	}
 	if record.ExpiresAt.Before(now) || record.SessionExpiresAt.Before(now) ||
 		record.SessionRevokedAt != nil || record.Status != "ACTIVE" {
+		writeError(w, http.StatusUnauthorized, "refresh_invalid", "Session is no longer active", correlationOf(r))
+		return
+	}
+	if pending, err := s.Store.HasPendingDeletion(r.Context(), record.OwnerID); err != nil {
+		s.databaseOrInternal(w, r, err)
+		return
+	} else if pending {
 		writeError(w, http.StatusUnauthorized, "refresh_invalid", "Session is no longer active", correlationOf(r))
 		return
 	}
@@ -352,6 +374,23 @@ func (s *Server) databaseOrInternal(w http.ResponseWriter, r *http.Request, err 
 	}
 	s.Log.Error("request_failed", "correlationId", correlationOf(r), "error", err.Error())
 	writeError(w, http.StatusInternalServerError, "internal_error", "Unexpected error", correlationOf(r))
+}
+
+// rejectPendingDeletion is the login/link gate for R-08. The 202 response promises that financial
+// data is blocked immediately; until the sweep completes the only safe answer is 403 with no new
+// session. The receipt endpoint stays available because it needs no session.
+func (s *Server) rejectPendingDeletion(w http.ResponseWriter, r *http.Request, ownerID string) bool {
+	pending, err := s.Store.HasPendingDeletion(r.Context(), ownerID)
+	if err != nil {
+		s.databaseOrInternal(w, r, err)
+		return true
+	}
+	if pending {
+		writeError(w, http.StatusForbidden, "deletion_pending",
+			"Workspace deletion is in progress", correlationOf(r))
+		return true
+	}
+	return false
 }
 
 func validEmail(raw string) bool {

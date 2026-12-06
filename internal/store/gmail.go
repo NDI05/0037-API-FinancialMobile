@@ -924,7 +924,11 @@ func (s *Store) scanGmailSyncJob(row *sql.Row) (GmailSyncJob, error) {
 func (s *Store) StartGmailSyncJob(ctx context.Context, ownerID, jobID string, now time.Time) (GmailSyncJob, error) {
 	res, err := s.DB.ExecContext(ctx, `UPDATE gmail_sync_jobs
 		SET state = 'RUNNING', attempts = attempts + 1, updated_at = ?
-		WHERE owner_id = ? AND id = ? AND state IN ('CREATED', 'RUNNING')`,
+		WHERE owner_id = ? AND id = ? AND state IN ('CREATED', 'RUNNING')
+		  AND EXISTS (SELECT 1 FROM users u
+		    WHERE u.owner_id = gmail_sync_jobs.owner_id AND u.status = 'ACTIVE')
+		  AND NOT EXISTS (SELECT 1 FROM deletion_requests d
+		    WHERE d.owner_id = gmail_sync_jobs.owner_id AND d.state = 'PENDING')`,
 		nowString(now), ownerID, jobID)
 	if err != nil {
 		return GmailSyncJob{}, err

@@ -349,7 +349,11 @@ func (s *Store) CreateCategoryJob(ctx context.Context, ownerID, transactionID st
 func (s *Store) ClaimCategoryJob(ctx context.Context, ownerID, id string, now time.Time, lease time.Duration) (string, bool, error) {
 	token := NewID("catlease")
 	res, err := s.DB.ExecContext(ctx, `UPDATE category_jobs SET state='RUNNING',lease_token=?,lease_until=?,lease_until_unix=?,updated_at=?
-		WHERE owner_id=? AND id=? AND state='PENDING'`,
+		WHERE owner_id=? AND id=? AND state='PENDING'
+		  AND EXISTS (SELECT 1 FROM users u
+		    WHERE u.owner_id = category_jobs.owner_id AND u.status = 'ACTIVE')
+		  AND NOT EXISTS (SELECT 1 FROM deletion_requests d
+		    WHERE d.owner_id = category_jobs.owner_id AND d.state = 'PENDING')`,
 		token, nowString(now.Add(lease)), now.Add(lease).UnixMilli(), nowString(now), ownerID, id)
 	if err != nil {
 		return "", false, err
