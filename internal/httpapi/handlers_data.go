@@ -343,11 +343,16 @@ func hashTransactionRequest(body transactionCreate) string {
 func (s *Server) listTransactions(w http.ResponseWriter, r *http.Request) {
 	info, _ := authFrom(r)
 	query := r.URL.Query()
-	if !s.retainMonth(w, r, query.Get("month")) {
+	monthID := query.Get("month")
+	if !s.retainMonth(w, r, monthID) {
+		return
+	}
+	day := query.Get("day")
+	if day != "" && !s.retainDay(w, r, monthID, day) {
 		return
 	}
 	limit, _ := strconv.Atoi(query.Get("limit"))
-	page, err := s.Store.ListTransactions(r.Context(), info.OwnerID, query.Get("month"),
+	page, err := s.Store.ListTransactions(r.Context(), info.OwnerID, monthID, day,
 		query.Get("categoryId"), query.Get("direction"), query.Get("source"), query.Get("bankId"),
 		query.Get("q"), limit, query.Get("cursor"))
 	if err != nil {

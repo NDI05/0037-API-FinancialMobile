@@ -59,6 +59,26 @@ func (s *Server) retainMonth(w http.ResponseWriter, r *http.Request, monthID str
 	return true
 }
 
+// retainDay validates an optional YYYY-MM-DD WIB calendar day. The day must belong to the selected
+// month and to the rolling retention window; every invalid form answers the same 400 invalid_request
+// so a mobile caller does not have to branch on the reason. Filtering a day never widens the month.
+func (s *Server) retainDay(w http.ResponseWriter, r *http.Request, monthID, day string) bool {
+	start, _, err := store.ParseDay(day)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request", "day must be YYYY-MM-DD", correlationOf(r))
+		return false
+	}
+	if day[:7] != monthID {
+		writeError(w, http.StatusBadRequest, "invalid_request", "day must fall inside month", correlationOf(r))
+		return false
+	}
+	if err := s.retentionWindow().ValidateEventAt(start); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request", "day is outside the retention window", correlationOf(r))
+		return false
+	}
+	return true
+}
+
 // retainEventAt validates a transaction timestamp against the full window.
 func (s *Server) retainEventAt(w http.ResponseWriter, r *http.Request, at time.Time) bool {
 	if err := s.retentionWindow().ValidateEventAt(at); err != nil {
