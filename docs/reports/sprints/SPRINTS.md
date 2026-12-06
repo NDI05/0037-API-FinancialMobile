@@ -347,3 +347,9 @@ merge `fe079f1`. Remote ref terverifikasi. Merge/deploy/sweep host NOT RUN.
 
 Runbook: [`DELETION_SWEEP.md`](../../operations/DELETION_SWEEP.md). Matriks data:
 [`R08_DELETION_MATRIX_2026-12-06.md`](../evidence/R08_DELETION_MATRIX_2026-12-06.md).
+
+### Pembaruan deploy UAT Sprint 5 — 6 Desember 2026 WIB
+
+- [deploy UAT 47632192275](https://github.com/NDI05/0037-API-FinancialMobile/actions/runs/47632192275) lulus pada `273344b`. Checksum binary build dan host cocok. `/healthz`, `/readyz`, `/docs`, dan `/openapi.json` terjangkau. OpenAPI yang disajikan cocok dengan commit dan memuat parameter `day`.
+- **FR-27 smoke live lulus.** Xiaomi fisik memakai APK `336a931a…11a2`. Memilih 4 lalu 3 Desember mengubah kelompok transaksi sesuai tanggal. Menghapus chip memulihkan daftar bulanan. QA penerimaan independen masih terbuka.
+- Sweep in-process terverifikasi mati sebelum dan sesudah deploy. Pemeriksaan timer systemd dan cron root/pam tidak menemukan jadwal sweep eksternal. Preflight jumlah `PENDING` dan uji R-08 live belum dijalankan. FCM live dan merge `main` juga belum dijalankan.
