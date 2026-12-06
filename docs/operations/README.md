@@ -5,6 +5,7 @@
 - [Pengiriman Delta FCM (HTTP v1)](FCM_DELIVERY.md)
 - [Checklist UAT Gmail milik pemilik (snapshot 24 Nov 2026)](GMAIL_OWNER_UAT_RP0.md)
 - [Deploy host Ubuntu dengan systemd dan Caddy](FREE_HOST_DEPLOYMENT.md)
+- [Sweep penghapusan workspace (R-08)](DELETION_SWEEP.md)
 - [Template environment](../../.env.example)
 
 Kondisi cloud/akun pada laporan bertanggal adalah snapshot. Verifikasi ulang sebelum mengambil tindakan. Setup Azure lama diarsipkan.

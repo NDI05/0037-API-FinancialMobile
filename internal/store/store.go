@@ -29,6 +29,7 @@ var (
 	ErrConsentChanged      = errors.New("consent changed")
 	ErrSessionStale        = errors.New("session no longer active")
 	ErrCrossOwner          = errors.New("object belongs to another owner")
+	ErrAccountInactive     = errors.New("account is not active")
 	// Merchant-label repair guards (P0 PAN-as-merchant fix). Each one fails closed: no update.
 	ErrFingerprintRequired  = errors.New("expectedFingerprint is required to repair a merchant label")
 	ErrFingerprintMismatch  = errors.New("expectedFingerprint does not match the stored row")
@@ -63,6 +64,18 @@ func (s *Store) clock() time.Time {
 func (s *Store) Close() error { return s.DB.Close() }
 
 func (s *Store) ensureNoDeletion(ctx context.Context, ownerID string) error {
+	var status string
+	err := s.DB.QueryRowContext(ctx, `SELECT status FROM users WHERE owner_id = ?`,
+		ownerID).Scan(&status)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrAccountInactive
+	}
+	if err != nil {
+		return err
+	}
+	if status != "ACTIVE" {
+		return ErrAccountInactive
+	}
 	pending, err := s.HasPendingDeletion(ctx, ownerID)
 	if err != nil {
 		return err
@@ -73,9 +86,34 @@ func (s *Store) ensureNoDeletion(ctx context.Context, ownerID string) error {
 	return nil
 }
 
+// OwnerWritable reports whether an owner may still receive new work. It is the read-side guard
+// used by background workers: a DELETED/SUSPENDED account and an owner with a PENDING deletion
+// request are both closed for Gmail, AI and notification work.
+func (s *Store) OwnerWritable(ctx context.Context, ownerID string) (bool, error) {
+	var allowed int
+	err := s.DB.QueryRowContext(ctx, `SELECT CASE WHEN
+		EXISTS (SELECT 1 FROM users WHERE owner_id = ? AND status = 'ACTIVE')
+		AND NOT EXISTS (SELECT 1 FROM deletion_requests
+			WHERE owner_id = ? AND state = 'PENDING')
+		THEN 1 ELSE 0 END`, ownerID, ownerID).Scan(&allowed)
+	return allowed == 1, err
+}
+
 // ensureNoDeletionTx is the commit-time guard: a request that passed the early check still cannot
-// insert data after a deletion request wins.
+// insert data after a deletion request wins or the account becomes inactive.
 func ensureNoDeletionTx(ctx context.Context, tx *sql.Tx, ownerID string) error {
+	var status string
+	err := tx.QueryRowContext(ctx, `SELECT status FROM users WHERE owner_id = ?`,
+		ownerID).Scan(&status)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrAccountInactive
+	}
+	if err != nil {
+		return err
+	}
+	if status != "ACTIVE" {
+		return ErrAccountInactive
+	}
 	var count int
 	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM deletion_requests
 		WHERE owner_id = ? AND state = 'PENDING'`, ownerID).Scan(&count); err != nil {

@@ -174,6 +174,12 @@ func run() error {
 	if cfg.Retention.SweepEnabled {
 		retentionWorker.Start()
 	}
+	// R-08 deletion schedule: a separate worker, off unless explicitly enabled. Operators who
+	// prefer an external cron can leave this off and run `sweep --once` instead.
+	deletionWorker := httpapi.NewDeletionWorker(api)
+	if cfg.Deletion.SweepEnabled {
+		deletionWorker.Start()
+	}
 	server := &http.Server{
 		Addr:              fmt.Sprintf(":%d", cfg.Port),
 		Handler:           api.Handler(),
@@ -212,6 +218,9 @@ func run() error {
 	}
 	if cfg.Retention.SweepEnabled {
 		retentionWorker.Stop()
+	}
+	if cfg.Deletion.SweepEnabled {
+		deletionWorker.Stop()
 	}
 	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer shutdownCancel()

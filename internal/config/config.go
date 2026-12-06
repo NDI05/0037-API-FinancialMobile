@@ -44,6 +44,7 @@ type Config struct {
 	GoogleSSO          GoogleSSO
 	FCM                FCM
 	Retention          Retention
+	Deletion           Deletion
 	Limits             Limits
 	Warnings           []string
 }
@@ -180,6 +181,14 @@ type Retention struct {
 	SweepInterval time.Duration
 }
 
+// Deletion controls the R-08 workspace-deletion schedule. It is a separate worker from the CR-005
+// retention sweep and defaults to off, so a fresh deployment never destroys data without an
+// explicit operator decision.
+type Deletion struct {
+	SweepEnabled  bool
+	SweepInterval time.Duration
+}
+
 type Limits struct {
 	AnalysesPerHour int
 	AnalysesPerDay  int
@@ -218,6 +227,10 @@ func gmailRedirectURIProblem(cfg *Config) string {
 func Load(env map[string]string) (*Config, error) {
 	if env == nil {
 		env = environ()
+	}
+	deletionEnabled, err := strictBool(env, "DELETION_SWEEP_ENABLED", false)
+	if err != nil {
+		return nil, err
 	}
 	cfg := &Config{
 		Env:                get(env, "APP_ENV", get(env, "NODE_ENV", "development")),
@@ -311,6 +324,9 @@ func Load(env map[string]string) (*Config, error) {
 			DeleteEnabled: boolValue(env, "RETENTION_DELETE_ENABLED", false),
 			SweepInterval: time.Duration(intValue(env, "RETENTION_SWEEP_INTERVAL_HOURS", 24)) * time.Hour,
 		},
+		Deletion: Deletion{
+			SweepEnabled: deletionEnabled,
+		},
 		Limits: Limits{
 			AnalysesPerHour: intValue(env, "RATE_LIMIT_ANALYSES_PER_HOUR", 10),
 			AnalysesPerDay:  intValue(env, "RATE_LIMIT_ANALYSES_PER_DAY", 40),
@@ -351,6 +367,19 @@ func Load(env map[string]string) (*Config, error) {
 		}
 		cfg.Retention.SweepEnabled = true
 	}
+
+	deletionMinutes := 60
+	if raw := get(env, "DELETION_SWEEP_INTERVAL_MINUTES", ""); raw != "" {
+		parsed, err := strconv.Atoi(raw)
+		if err != nil {
+			return nil, fmt.Errorf("DELETION_SWEEP_INTERVAL_MINUTES must be 1..1440")
+		}
+		deletionMinutes = parsed
+	}
+	if deletionMinutes < 1 || deletionMinutes > 1440 {
+		return nil, fmt.Errorf("DELETION_SWEEP_INTERVAL_MINUTES must be 1..1440")
+	}
+	cfg.Deletion.SweepInterval = time.Duration(deletionMinutes) * time.Minute
 
 	accessSeconds := intValue(env, "ACCESS_TOKEN_TTL_SECONDS", int(DefaultAccessTTL/time.Second))
 	if accessSeconds < 60 || accessSeconds > 900 {
@@ -634,6 +663,21 @@ func boolValue(env map[string]string, key string, fallback bool) bool {
 		return fallback
 	}
 	return parsed
+}
+
+// strictBool rejects an unparseable switch instead of silently falling back. It is used for
+// destructive schedules where "DELETION_SWEEP_ENABLED=yes" must not look enabled in config while
+// quietly staying off (or vice versa after a future default change).
+func strictBool(env map[string]string, key string, fallback bool) (bool, error) {
+	value := get(env, key, "")
+	if value == "" {
+		return fallback, nil
+	}
+	parsed, err := strconv.ParseBool(value)
+	if err != nil {
+		return false, fmt.Errorf("%s must be true or false", key)
+	}
+	return parsed, nil
 }
 
 func intValue(env map[string]string, key string, fallback int) int {

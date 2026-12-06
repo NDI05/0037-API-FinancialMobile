@@ -48,6 +48,11 @@ const (
 	gmailPushEventPending   = "PENDING"
 	gmailPushEventProcessed = "PROCESSED"
 	gmailPushEventFailed    = "FAILED"
+	// gmailOwnerOpen is the read-side ownership gate shared by every worker-facing Gmail query.
+	// It keeps a DELETED/SUSPENDED owner and an owner with a PENDING deletion request invisible to
+	// the sync coordinator, the Pub/Sub mapping and the HTTP status projection.
+	gmailOwnerOpen = `owner_id IN (SELECT owner_id FROM users WHERE status = 'ACTIVE')
+		AND owner_id NOT IN (SELECT owner_id FROM deletion_requests WHERE state = 'PENDING')`
 )
 
 // GmailConnection is a decrypted server-side view. RefreshToken is never logged or serialized.
@@ -115,6 +120,9 @@ func (s *Store) CreateGmailOAuthState(ctx context.Context, ownerID, stateHash, c
 	}
 	if !expiresAt.After(now) || expiresAt.Sub(now) > 10*time.Minute {
 		return fmt.Errorf("gmail oauth state ttl must be at most 10 minutes")
+	}
+	if err := s.ensureNoDeletion(ctx, ownerID); err != nil {
+		return err
 	}
 	sealed, err := s.sealGmailValue(ownerID, gmailPurposeVerifier, codeVerifier)
 	if err != nil {
@@ -233,6 +241,11 @@ func (s *Store) SaveGmailConnection(ctx context.Context, input GmailConnectionIn
 		return GmailConnection{}, err
 	}
 	defer func() { _ = tx.Rollback() }()
+	// A late OAuth callback must not recreate access material after the owner requested deletion or
+	// was already deleted by the sweep.
+	if err := ensureNoDeletionTx(ctx, tx, input.OwnerID); err != nil {
+		return GmailConnection{}, err
+	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO gmail_connections
 		(id, owner_id, account_email_hash, account_email_ciphertext, account_email_iv,
 		 account_email_tag, account_email_key_version, scope, state, refresh_token_ciphertext,
@@ -294,15 +307,17 @@ const gmailConnectionColumns = `id, owner_id, account_email_hash,
 
 func (s *Store) GetGmailConnection(ctx context.Context, ownerID string) (GmailConnection, error) {
 	row := s.DB.QueryRowContext(ctx, `SELECT `+gmailConnectionColumns+`
-		FROM gmail_connections WHERE owner_id = ?`, ownerID)
+		FROM gmail_connections WHERE owner_id = ? AND `+gmailOwnerOpen, ownerID)
 	return s.scanGmailConnection(row)
 }
 
-// GmailConnectionByEmailHash resolves the owner for a Pub/Sub push. It only ever returns an
-// ACTIVE connection, so a disconnected mailbox cannot reopen work.
+// GmailConnectionByEmailHash resolves the owner for a Pub/Sub push. It only ever returns an open
+// ACTIVE connection for an active owner without a pending deletion, so a disconnected mailbox or a
+// deleted workspace cannot reopen work.
 func (s *Store) GmailConnectionByEmailHash(ctx context.Context, emailHash string) (GmailConnection, error) {
 	row := s.DB.QueryRowContext(ctx, `SELECT `+gmailConnectionColumns+`
-		FROM gmail_connections WHERE account_email_hash = ? AND state = 'ACTIVE'`, emailHash)
+		FROM gmail_connections WHERE account_email_hash = ? AND state = 'ACTIVE'
+		  AND `+gmailOwnerOpen, emailHash)
 	return s.scanGmailConnection(row)
 }
 
@@ -522,13 +537,16 @@ func (s *Store) DisconnectGmail(ctx context.Context, ownerID string, now time.Ti
 	return nil
 }
 
-// ListActiveGmailConnections feeds the sync coordinator.
+// ListActiveGmailConnections feeds the sync coordinator. Only an ACTIVE connection for an ACTIVE
+// owner without a PENDING deletion is claimable, so the worker never starts work that the deletion
+// flow has already closed.
 func (s *Store) ListActiveGmailConnections(ctx context.Context, limit int) ([]GmailConnection, error) {
 	if limit <= 0 || limit > 500 {
 		limit = 100
 	}
 	rows, err := s.DB.QueryContext(ctx, `SELECT `+gmailConnectionColumns+`
-		FROM gmail_connections WHERE state = 'ACTIVE' ORDER BY updated_at ASC LIMIT ?`, limit)
+		FROM gmail_connections WHERE state = 'ACTIVE' AND `+gmailOwnerOpen+`
+		ORDER BY updated_at ASC LIMIT ?`, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -556,14 +574,24 @@ type GmailPushEvent struct {
 	LastErrorCode string
 }
 
-// RecordGmailPushEvent stores one event; a duplicate event key is a no-op that reports false.
+// RecordGmailPushEvent stores one event; a duplicate event key is a no-op that reports false. The
+// write is transactional with the owner gate so a push that arrives after deletion cannot create a
+// new durable event for a closed workspace.
 func (s *Store) RecordGmailPushEvent(ctx context.Context, ownerID, connectionID, eventKey,
 	payload, publishedAt string, now time.Time) (bool, error) {
 	sealed, err := s.sealGmailValue(ownerID, gmailPurposePush, payload)
 	if err != nil {
 		return false, err
 	}
-	res, err := s.DB.ExecContext(ctx, `INSERT INTO gmail_push_events
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := ensureNoDeletionTx(ctx, tx, ownerID); err != nil {
+		return false, err
+	}
+	res, err := tx.ExecContext(ctx, `INSERT INTO gmail_push_events
 		(id, event_key, owner_id, connection_id, payload_ciphertext, payload_iv, payload_tag,
 		 payload_key_version, published_at, state, created_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', ?)
@@ -571,6 +599,9 @@ func (s *Store) RecordGmailPushEvent(ctx context.Context, ownerID, connectionID,
 		NewID("gpe"), eventKey, ownerID, connectionID, sealed.Ciphertext, sealed.IV,
 		sealed.Tag, sealed.KeyVersion, nullableString(publishedAt), nowString(now))
 	if err != nil {
+		return false, err
+	}
+	if err := tx.Commit(); err != nil {
 		return false, err
 	}
 	affected, _ := res.RowsAffected()
@@ -672,6 +703,9 @@ func (s *Store) EnsureGmailBankBackfillJob(ctx context.Context, ownerID, monthID
 
 func (s *Store) ensureGmailBackfillJob(ctx context.Context, ownerID, monthID, bankID string,
 	start, end, now time.Time) (GmailSyncJob, error) {
+	if err := s.ensureNoDeletion(ctx, ownerID); err != nil {
+		return GmailSyncJob{}, err
+	}
 	job, err := s.gmailSyncJob(ctx, ownerID, gmailJobKindBackfill, monthID, bankID)
 	if err == nil {
 		// A failed or reauth-blocked month is retried with the same job row, keeping attempt counts
@@ -824,6 +858,9 @@ func (s *Store) OpenGmailBackfillJob(ctx context.Context, ownerID string) (Gmail
 // EnsureGmailDeltaJob reuses one open delta job per owner, or creates one starting at cursor.
 func (s *Store) EnsureGmailDeltaJob(ctx context.Context, ownerID string, start, end time.Time,
 	now time.Time) (GmailSyncJob, error) {
+	if err := s.ensureNoDeletion(ctx, ownerID); err != nil {
+		return GmailSyncJob{}, err
+	}
 	row := s.DB.QueryRowContext(ctx, `SELECT `+gmailSyncJobColumns+` FROM gmail_sync_jobs
 		WHERE owner_id = ? AND kind = 'DELTA' AND state IN ('CREATED', 'RUNNING')
 		ORDER BY created_at DESC LIMIT 1`, ownerID)

@@ -31,6 +31,9 @@ type pageProgress struct {
 // bank whose source was activated later (for example Jago on an older account).
 func (s *Service) runBackfill(ctx context.Context, connection store.GmailConnection,
 	accessToken string) error {
+	if err := s.ensureOwnerWritable(ctx, connection.OwnerID); err != nil {
+		return err
+	}
 	gate, err := s.loadSourceGate(ctx, connection.OwnerID)
 	if err != nil {
 		return err
@@ -101,6 +104,9 @@ func (s *Service) runMonthBackfill(ctx context.Context, connection store.GmailCo
 // other banks keep the coverage they already earned.
 func (s *Service) runBankBackfill(ctx context.Context, connection store.GmailConnection,
 	accessToken string, gate *sourceGate, target store.BankBackfillTarget, now time.Time) error {
+	if err := s.ensureOwnerWritable(ctx, connection.OwnerID); err != nil {
+		return err
+	}
 	if gate == nil || !gate.eligible() {
 		// The source was deactivated between detection and this tick. Do not create an empty job.
 		return nil
@@ -143,6 +149,9 @@ func (s *Service) runBankBackfill(ctx context.Context, connection store.GmailCon
 // the current month, then resumes from a fresh profile history id.
 func (s *Service) runDelta(ctx context.Context, connection store.GmailConnection,
 	accessToken string) error {
+	if err := s.ensureOwnerWritable(ctx, connection.OwnerID); err != nil {
+		return err
+	}
 	gate, err := s.loadSourceGate(ctx, connection.OwnerID)
 	if err != nil {
 		return err
@@ -272,6 +281,9 @@ func decodeRecoveryState(raw string) (recoveryState, bool) {
 // from the sealed checkpoint instead of restarting.
 func (s *Service) recoverHistory(ctx context.Context, connection store.GmailConnection,
 	accessToken string, gate *sourceGate, job store.GmailSyncJob, reason string) error {
+	if err := s.ensureOwnerWritable(ctx, connection.OwnerID); err != nil {
+		return err
+	}
 	if !gate.eligible() {
 		return nil
 	}
@@ -393,6 +405,9 @@ func monthsBetween(start, end time.Time) []string {
 // retries later, while the month scans above keep every retained notification importable.
 func (s *Service) replayDeltaAfterRecovery(ctx context.Context, connection store.GmailConnection,
 	accessToken string, gate *sourceGate) error {
+	if err := s.ensureOwnerWritable(ctx, connection.OwnerID); err != nil {
+		return err
+	}
 	now := s.Now()
 	if connection.HistoryCursor == "" {
 		return nil
@@ -549,6 +564,11 @@ func (s *Service) importMonthPagesWithGate(ctx context.Context, connection store
 		query = s.monthQuery(gate, month)
 	}
 	for pages := 0; pages < s.Settings.MaxPagesPerRun; pages++ {
+		if err := s.ensureOwnerWritable(ctx, connection.OwnerID); err != nil {
+			s.finalizeMonthJob(ctx, connection.OwnerID, importJob.ID, progress, "PARTIAL",
+				classifyError(err))
+			return pageProgress{}, err
+		}
 		list, err := s.Provider.ListMessages(ctx, accessToken, query, progress.NextToken,
 			s.Settings.PageSize)
 		if err != nil {
@@ -882,6 +902,9 @@ func (s *Service) buildCandidates(ctx context.Context, connection store.GmailCon
 // candidate plus the WIB month it belongs to ("" for unparsed notifications).
 func (s *Service) buildCandidate(ctx context.Context, connection store.GmailConnection,
 	accessToken string, gate *sourceGate, messageID string) (store.ImportCandidate, string, error) {
+	if err := s.ensureOwnerWritable(ctx, connection.OwnerID); err != nil {
+		return store.ImportCandidate{}, "", err
+	}
 	sourceRef := store.GmailSourceRef(connection.AccountEmailHash, messageID)
 	raw, err := s.Provider.GetMessage(ctx, accessToken, messageID)
 	if err != nil {

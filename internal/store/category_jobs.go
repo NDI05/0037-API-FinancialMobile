@@ -367,8 +367,12 @@ func (s *Store) ClaimCategoryJob(ctx context.Context, ownerID, id string, now ti
 // its job to this sweep.
 func (s *Store) ClaimCategoryJobsForRecovery(ctx context.Context, now time.Time, lease time.Duration, limit int) ([]CategoryJob, error) {
 	rows, err := s.DB.QueryContext(ctx, `SELECT owner_id,id FROM category_jobs
-		WHERE (state='PENDING' AND due_at_unix <= ?)
-		   OR (state='RUNNING' AND (lease_until_unix IS NULL OR lease_until_unix <= ?))
+		WHERE ((state='PENDING' AND due_at_unix <= ?)
+		   OR (state='RUNNING' AND (lease_until_unix IS NULL OR lease_until_unix <= ?)))
+		  AND EXISTS (SELECT 1 FROM users u
+		    WHERE u.owner_id = category_jobs.owner_id AND u.status = 'ACTIVE')
+		  AND NOT EXISTS (SELECT 1 FROM deletion_requests d
+		    WHERE d.owner_id = category_jobs.owner_id AND d.state = 'PENDING')
 		ORDER BY created_at LIMIT ?`, now.UnixMilli(), now.UnixMilli(), limit)
 	if err != nil {
 		return nil, err
@@ -392,7 +396,11 @@ func (s *Store) ClaimCategoryJobsForRecovery(ctx context.Context, now time.Time,
 		token := NewID("catlease")
 		res, err := s.DB.ExecContext(ctx, `UPDATE category_jobs SET state='RUNNING',lease_token=?,lease_until=?,lease_until_unix=?,updated_at=?
 			WHERE owner_id=? AND id=? AND ((state='PENDING' AND due_at_unix <= ?)
-			   OR (state='RUNNING' AND (lease_until_unix IS NULL OR lease_until_unix <= ?)))`,
+			   OR (state='RUNNING' AND (lease_until_unix IS NULL OR lease_until_unix <= ?)))
+			  AND EXISTS (SELECT 1 FROM users u
+			    WHERE u.owner_id = category_jobs.owner_id AND u.status = 'ACTIVE')
+			  AND NOT EXISTS (SELECT 1 FROM deletion_requests d
+			    WHERE d.owner_id = category_jobs.owner_id AND d.state = 'PENDING')`,
 			token, nowString(now.Add(lease)), now.Add(lease).UnixMilli(), nowString(now), r.owner, r.id, now.UnixMilli(), now.UnixMilli())
 		if err != nil {
 			return out, err

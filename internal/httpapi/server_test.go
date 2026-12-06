@@ -964,6 +964,23 @@ func TestDeletionSweepRemovesFinanceAndRevokesSessions(t *testing.T) {
 	if transactions != 0 || categories != 0 || analyses != 0 {
 		t.Fatalf("finance rows remain: tx=%d cat=%d analyses=%d", transactions, categories, analyses)
 	}
+	// R-08 also removes access material that is not financial data: bearer hashes, the per-owner
+	// fingerprint key and the Gmail/identity material. The revoked session row stays for audit and
+	// the shared bank catalog is never touched.
+	var refreshTokens, accountKeys, authSessions, liveSessions, catalog int
+	_ = h.store.DB.QueryRow(`SELECT COUNT(*) FROM refresh_tokens`).Scan(&refreshTokens)
+	_ = h.store.DB.QueryRow(`SELECT COUNT(*) FROM account_keys`).Scan(&accountKeys)
+	_ = h.store.DB.QueryRow(`SELECT COUNT(*) FROM auth_sessions`).Scan(&authSessions)
+	_ = h.store.DB.QueryRow(`SELECT COUNT(*) FROM auth_sessions WHERE revoked_at IS NULL`).
+		Scan(&liveSessions)
+	_ = h.store.DB.QueryRow(`SELECT COUNT(*) FROM bank_catalog`).Scan(&catalog)
+	if refreshTokens != 0 || accountKeys != 0 || liveSessions != 0 || authSessions == 0 {
+		t.Fatalf("access material remains: refresh=%d keys=%d sessions=%d live=%d",
+			refreshTokens, accountKeys, authSessions, liveSessions)
+	}
+	if catalog == 0 {
+		t.Fatal("shared bank catalog was removed")
+	}
 	var accountStatus string
 	_ = h.store.DB.QueryRow(`SELECT status FROM users WHERE email = ?`, "sweep@example.test").Scan(&accountStatus)
 	if accountStatus != "DELETED" {
