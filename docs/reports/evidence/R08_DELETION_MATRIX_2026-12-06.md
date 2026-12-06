@@ -87,6 +87,13 @@ transaksi, token Gmail, atau isi keuangan pemilik.
   sedang ditutup.
 - Antrean kategori (`DueQueueOwners`, `ClaimCategoryJobsForRecovery`) tidak mengambil job milik
   owner non-aktif atau yang sedang menghapus.
+- **Batas `202` menutup sesi.** `SessionState` menolak sesi owner yang punya request `PENDING`,
+  sehingga bearer lama langsung `401` meski baris sesi belum dihapus. Login kata sandi, token
+  exchange Google, dan link Google menjawab `403 deletion_pending`; refresh menjawab `401`.
+  `issueSession` mengulang pemeriksaan sebagai lapisan kedua.
+- **Klaim job berhenti di `202`.** `ClaimCategoryJob` dan `StartGmailSyncJob` mensyaratkan owner
+  `ACTIVE` dan tidak punya request `PENDING` di dalam statement `UPDATE`, jadi job yang sudah
+  terlanjur antre tidak bisa diambil worker setelah permintaan hapus masuk.
 
 ## Penjadwalan
 
@@ -110,7 +117,8 @@ dimigrasikan oleh API/deploy sebelum perintah dijadwalkan.
 
 ## Bukti pengujian
 
-Perintah dan hasil pada 6 Desember 2026:
+Perintah dan hasil pada 6 Desember 2026 (dijalankan ulang di tip integrasi `7b9a336` setelah guard
+sesi/klaim dan paket deploy sweep):
 
 ```text
 $ ./scripts/go.sh vet ./...
@@ -152,13 +160,16 @@ Tes regresi utama:
   - `TestSweepDeletionsContinuesAfterOneOwnerFails`: satu owner yang gagal tidak memblokir owner
     lain; request yang gagal tetap `PENDING` dan berhasil pada retry.
   - `TestSweepDeletionRefusesLastActiveAdmin`: admin aktif terakhir tidak dapat dihapus.
-- `internal/store/deletion_guard_test.go`: guard Gmail, notifikasi, kategori, dan `OwnerWritable`.
+- `internal/store/deletion_guard_test.go`: guard Gmail, notifikasi, kategori, dan `OwnerWritable`;
+  `TestClaimsStopForClosingOwner` membuktikan job kategori/Gmail yang antre tidak bisa diklaim
+  sebelum maupun sesudah sweep.
 - `internal/gmail/deletion_test.go`: deletion di tengah scan halaman menghentikan unduhan/pesan
   berikutnya dan tidak mengimpor transaksi.
 - `internal/httpapi/deletion_guard_test.go`: endpoint sweep manual `404` tanpa token, `401` untuk
   token salah, `200` untuk token benar; worker in-process menulis log agregat pada tick pertama
   `Start` tanpa menghapus, lalu sweep pertama berjalan setelah interval dan berhenti bersih pada
-  `Stop`.
+  `Stop`; `TestDeletionPendingBlocksNewSessionsAndRefresh` membuktikan bearer lama, login baru, dan
+  refresh ditolak setelah `202` sementara receipt tetap dapat dibaca tanpa sesi.
 - `TestSweepDeletionLeavesOtherOwnerIntact`: hanya owner A yang meminta penghapusan; seluruh baris
   owner A hilang, statusnya `DELETED`, sedangkan owner B tetap `ACTIVE` dan mempertahankan seluruh
   baris owner-bound serta koneksi Gmail `ACTIVE`.
@@ -204,3 +215,14 @@ $ ... ./cmd/sweep --once
 - **Owner id masih muncul di audit.** `deletion_requests`, `auth_sessions`, `consents`, dan
   `admin_audit` dapat memuat owner id opaque. Tidak ada isi finansial, email Gmail, atau token di
   baris tersebut.
+- **Email di luar cakupan sweep.** `admin_invitations.email` tidak memiliki `owner_id`, sehingga
+  undangan yang dibuat atau menyebut pemilik tetap ada sampai dihapus manual. `login_attempts`
+  menyimpan SHA-256(email + kelas alamat) sebagai pseudonim, bukan email mentah, dan dibersihkan
+  jendela throttle. `admin_audit.metadata_json` belum diaudit menyeluruh untuk PII.
+- **Grant OAuth dan watch Google tidak dicabut oleh sweep.** Baris `gmail_connections` dihapus,
+  tetapi grant dan watch di sisi Google tetap aktif sampai kedaluwarsa atau dicabut job terpisah.
+  Sweep tidak memanggil provider karena token sudah dihapus lebih dulu.
+- **Concurrency libSQL remote belum teruji.** Tes dua worker memakai SQLite lokal; perilaku
+  tumpang tindih di host UAT belum dibuktikan.
+- **Satu eksekusi menyelesaikan semua request `PENDING`.** Tidak ada filter per owner, sehingga
+  aktivasi pertama di host wajib didahului preflight agregat dan otorisasi pemilik.

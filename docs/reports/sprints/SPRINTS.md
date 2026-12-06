@@ -353,3 +353,22 @@ Runbook: [`DELETION_SWEEP.md`](../../operations/DELETION_SWEEP.md). Matriks data
 - [deploy UAT 47632192275](https://github.com/NDI05/0037-API-FinancialMobile/actions/runs/47632192275) lulus pada `273344b`. Checksum binary build dan host cocok. `/healthz`, `/readyz`, `/docs`, dan `/openapi.json` terjangkau. OpenAPI yang disajikan cocok dengan commit dan memuat parameter `day`.
 - **FR-27 smoke live lulus.** Xiaomi fisik memakai APK `336a931a…11a2`. Memilih 4 lalu 3 Desember mengubah kelompok transaksi sesuai tanggal. Menghapus chip memulihkan daftar bulanan. QA penerimaan independen masih terbuka.
 - Sweep in-process terverifikasi mati sebelum dan sesudah deploy. Pemeriksaan timer systemd dan cron root/pam tidak menemukan jadwal sweep eksternal. Preflight jumlah `PENDING` dan uji R-08 live belum dijalankan. FCM live dan merge `main` juga belum dijalankan.
+
+### Remediasi lanjutan R-08 dan OpenAPI — 6 Desember 2026 WIB
+
+Branch `work/sprint5-integration`, commit `2222abd`, `e484bd1`, `7b9a336`; remote ref terverifikasi.
+Merge/deploy/sweep host NOT RUN.
+
+| Gate | Status | Bukti ringkas |
+| --- | --- | --- |
+| Batas `202` menutup sesi | **PASS** | `SessionState` menolak owner `PENDING`; login kata sandi/Google/link `403 deletion_pending`; refresh `401`; `issueSession` memeriksa ulang. Tes `TestDeletionPendingBlocksNewSessionsAndRefresh`. |
+| Klaim job berhenti | **PASS** | `ClaimCategoryJob` dan `StartGmailSyncJob` mensyaratkan owner `ACTIVE` tanpa request `PENDING` di statement `UPDATE`. Tes `TestClaimsStopForClosingOwner`. |
+| Schema OpenAPI | **PASS** | `Transaction`/`Category` memuat field parser, provenance, `deletedAt`, `additionalProperties`; tes `TestOpenAPIResourcesCoverEveryHandlerField` membandingkan serializer handler dengan schema. |
+| Paket deploy sweep | **PASS** | `Dockerfile` dan `deploy-host.yml` membangun, mengunggah, memasang checksum, dan rollback `pam-sweep` bersama `pam-api`. Runbook memakai `/opt/pam-api/pam-sweep`. |
+| Verifikasi penuh | **PASS** | `gofmt` bersih, `go vet ./...`, `go build ./...`, dan `go test ./... -count=1` PASS di `7b9a336`. |
+| Live `COMPLETED` / sweep host | **BLOCKED / NOT AUTHORIZED** | Butuh akun Google uji kosong, preflight agregat `PENDING`, dan otorisasi tertulis. |
+
+Residual yang dicatat: email di `admin_invitations`, pseudonim di `login_attempts`, metadata
+`admin_audit`, grant OAuth/watch Google di sisi provider, dan concurrency libSQL remote. Rincian di
+[`DELETION_SWEEP.md`](../../operations/DELETION_SWEEP.md) §11 dan
+[`R08_DELETION_MATRIX_2026-12-06.md`](../evidence/R08_DELETION_MATRIX_2026-12-06.md).

@@ -16,6 +16,9 @@ Matriks data dan bukti pengujian ada di
 - Yang dipertahankan untuk audit: tombstone `users` (`status = 'DELETED'`, `display_name = NULL`),
   `deletion_requests` beserta receipt, baris `consents`, sesi `auth_sessions` yang sudah revoked,
   dan angka agregat `usage_counters`/`category_usage` dengan `scope = '*'`.
+- Begitu request ditulis `202`, akses finansial langsung ditutup: bearer lama ditolak `401`,
+  login kata sandi/Google dan link Google ditolak `403 deletion_pending`, refresh ditolak `401`,
+  dan klaim job kategori/Gmail berhenti. Sweep tidak perlu berjalan lebih dulu untuk efek ini.
 - Sweep **tidak** menghapus data dari backup, snapshot, replica, atau arsip penyedia database.
   Lihat bagian 8.
 
@@ -34,8 +37,8 @@ Pilih **satu** jalur utama:
    setelah satu interval penuh, lalu setiap interval, dan berhenti sebelum HTTP server drain.
    Tidak perlu cron. Jendela satu interval ini adalah kesempatan memeriksa dampak aktivasi;
    hentikan API bila angka agregat tidak sesuai harapan.
-2. **Cron/systemd eksternal** — biarkan `DELETION_SWEEP_ENABLED=false`, build binary `sweep`, dan
-   jadwalkan `sweep --once`. Ini berguna bila proses API tidak boleh memegang pekerjaan hapus atau
+2. **Cron/systemd eksternal** — biarkan `DELETION_SWEEP_ENABLED=false`, build binary `pam-sweep`, dan
+   jadwalkan `pam-sweep --once`. Ini berguna bila proses API tidak boleh memegang pekerjaan hapus atau
    bila operator ingin jadwal di luar siklus deploy API.
 
 Menjalankan keduanya tidak merusak data, tetapi tidak disarankan karena dua transaksi besar dapat
@@ -46,8 +49,8 @@ saling menunggu di SQLite/libSQL.
 Binary dibangun dari repo:
 
 ```bash
-./scripts/go.sh build -o bin/sweep ./cmd/sweep
-sudo install -m 0755 bin/sweep /opt/pam-api/sweep
+./scripts/go.sh build -o bin/pam-sweep ./cmd/sweep
+sudo install -m 0755 bin/pam-sweep /opt/pam-api/pam-sweep
 ```
 
 Perintah selalu memakai environment database yang sama dengan API (`DATABASE_URL`,
@@ -56,10 +59,10 @@ dipakai service, lalu:
 
 ```bash
 # Hanya membaca antrean; tidak menghapus apa pun.
-bin/sweep --dry-run
+bin/pam-sweep --dry-run
 
 # Menyelesaikan semua request PENDING.
-bin/sweep --once
+bin/pam-sweep --once
 ```
 
 Tepat satu dari `--once` atau `--dry-run` wajib. Tanpa flag, kedua flag sekaligus, atau argumen
@@ -94,7 +97,7 @@ Type=oneshot
 User=pam
 WorkingDirectory=/opt/pam-api
 EnvironmentFile=/etc/pam/pam-api.env
-ExecStart=/opt/pam-api/sweep --once
+ExecStart=/opt/pam-api/pam-sweep --once
 TimeoutStartSec=15min
 ```
 
@@ -134,7 +137,7 @@ journalctl -u pam-deletion-sweep.service -n 50 --no-pager
 Alternatif jika host memakai cron. Pastikan environment diekspor ke proses:
 
 ```cron
-17 * * * * cd /opt/pam-api && set -a && . /etc/pam/pam-api.env && set +a && ./sweep --once >> /var/log/pam-deletion-sweep.log 2>&1
+17 * * * * cd /opt/pam-api && set -a && . /etc/pam/pam-api.env && set +a && ./pam-sweep --once >> /var/log/pam-deletion-sweep.log 2>&1
 ```
 
 Batasi permission log (`0600`, milik operator) karena isinya hanya agregat, tetapi tetap merupakan
@@ -182,7 +185,7 @@ investigasi, gunakan akses database terbatas dan catat hanya aggregate.
 - Bila error berulang pada owner yang sama, hentikan worker/timer, periksa constraint atau
   trigger yang gagal, lalu jalankan `sweep --dry-run`. Jangan menghapus baris manual satu per satu
   tanpa persetujuan; itu memutus jaminan atomik dan audit.
-- Setelah masalah diperbaiki, jalankan `sweep --once` dan pastikan `remainingRequests = 0`.
+- Setelah masalah diperbaiki, jalankan `pam-sweep --once` dan pastikan `remainingRequests = 0`.
 - Bila proses mati di tengah sweep, transaksi database akan rollback. Tidak ada state setengah
   selesai; request tetap `PENDING`.
 - Untuk menonaktifkan sementara: set `DELETION_SWEEP_ENABLED=false` dan restart API, atau
@@ -203,7 +206,7 @@ Pernyataan yang benar untuk saat ini:
 Bila snapshot dipulihkan, data lama dapat muncul kembali. Sebelum melayani trafik:
 
 1. Identifikasi request `COMPLETED` yang datanya ada di snapshot.
-2. Kembalikan request tersebut ke `PENDING` (contoh di bawah), lalu jalankan `sweep --once`.
+2. Kembalikan request tersebut ke `PENDING` (contoh di bawah), lalu jalankan `pam-sweep --once`.
 3. Verifikasi `remainingRequests = 0` dan jalankan smoke test login/receipt.
 
 Contoh hanya untuk operator yang sudah memverifikasi snapshot:
@@ -239,8 +242,30 @@ membagikan token di dokumen, tiket, atau log; simpan di secret manager dan rotas
       kepada pemilik dan tunggu otorisasi tertulis sebelum mengaktifkan worker/timer.
 - [ ] Setelah aktivasi, log `deletion_sweep` dengan `"mode":"preflight"` muncul pada tick pertama
       dan belum ada data yang terhapus; verifikasi angka agregat sebelum interval berikutnya.
-- [ ] Bila memakai cron/systemd, binary `sweep` ikut ter-deploy dan dapat dieksekusi.
+- [ ] Bila memakai cron/systemd, binary `pam-sweep` ikut ter-deploy (`/opt/pam-api/pam-sweep`) dan dapat dieksekusi.
 - [ ] `sweep --dry-run` berhasil membaca database dan menampilkan JSON agregat.
 - [ ] Log `deletion_sweep` muncul setelah tick pertama (worker) atau setelah timer berjalan.
 - [ ] Alarm SLA dan kegagalan berulang aktif di monitoring.
 - [ ] Tim operasi mengetahui bahwa backup belum tentu ikut terhapus dan durasinya masih pending.
+
+## 11. Sisa risiko yang diketahui
+
+Hal-hal berikut **tidak** ditutup oleh sweep dan harus disebut apa adanya bila pemilik bertanya:
+
+- **`admin_invitations.email`.** Tabel ini tidak memiliki `owner_id`; undangan yang dibuat pemilik
+  atau yang menyebut email pemilik tetap tersimpan sampai dihapus manual. Belum ada kebijakan
+  pembersihan untuk tabel ini.
+- **`admin_audit`.** `actor_owner_id`/`target_owner_id` dipertahankan sebagai audit dan
+  `metadata_json` tidak boleh memuat PII; isi metadata belum diaudit menyeluruh.
+- **`login_attempts.attempt_key`.** Nilainya SHA-256 dari email ternormalisasi + kelas alamat, jadi
+  pseudonim deterministik, bukan email mentah. Baris ini dibersihkan oleh jendela throttle normal,
+  bukan oleh sweep.
+- **Grant OAuth dan watch Gmail di sisi Google.** `gmail_connections` dihapus, tetapi grant dan watch
+  yang sudah terdaftar di Google tetap aktif sampai kedaluwarsa atau dicabut. Sweep tidak memanggil
+  Google karena token sudah dihapus lebih dulu; pencabutan watch perlu job terpisah bila pemilik
+  mensyaratkannya.
+- **Concurrency libSQL remote belum diuji.** Tes dua worker memakai SQLite lokal. Sebelum
+  mengaktifkan lebih dari satu worker di host, uji tumpang tindih di UAT.
+- **`--once` memproses semua request `PENDING` sekaligus.** Tidak ada filter per owner, sehingga satu
+  eksekusi dapat menghapus beberapa akun lama. Karena itu preflight agregat dan otorisasi tertulis
+  wajib sebelum aktivasi pertama.
