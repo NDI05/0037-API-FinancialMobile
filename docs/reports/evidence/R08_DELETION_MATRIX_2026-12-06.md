@@ -156,8 +156,12 @@ Tes regresi utama:
 - `internal/gmail/deletion_test.go`: deletion di tengah scan halaman menghentikan unduhan/pesan
   berikutnya dan tidak mengimpor transaksi.
 - `internal/httpapi/deletion_guard_test.go`: endpoint sweep manual `404` tanpa token, `401` untuk
-  token salah, `200` untuk token benar, dan worker in-process menyelesaikan request pada tick
-  pertama `Start` lalu berhenti bersih pada `Stop`.
+  token salah, `200` untuk token benar; worker in-process menulis log agregat pada tick pertama
+  `Start` tanpa menghapus, lalu sweep pertama berjalan setelah interval dan berhenti bersih pada
+  `Stop`.
+- `TestSweepDeletionLeavesOtherOwnerIntact`: hanya owner A yang meminta penghapusan; seluruh baris
+  owner A hilang, statusnya `DELETED`, sedangkan owner B tetap `ACTIVE` dan mempertahankan seluruh
+  baris owner-bound serta koneksi Gmail `ACTIVE`.
 - `cmd/sweep/main_test.go`: dry-run tidak mengubah state, `--once` menyelesaikan satu owner,
   replay `0`, dan kombinasi flag yang tidak valid ditolak.
 - Tes HTTP lama diperluas: setelah sweep, `refresh_tokens` dan `account_keys` kosong, sesi

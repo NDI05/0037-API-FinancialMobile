@@ -272,6 +272,72 @@ func TestDeletionTableInventoryCoversEveryOwnerTable(t *testing.T) {
 	}
 }
 
+// TestSweepDeletionLeavesOtherOwnerIntact deletes only owner A and proves owner B keeps every
+// owner-bound row, its ACTIVE status, and its Gmail connection. This is the isolation claim the
+// report makes; the "clear every table" test above deletes both owners and cannot prove it.
+func TestSweepDeletionLeavesOtherOwnerIntact(t *testing.T) {
+	ctx := context.Background()
+	fixture := newDeletionSweepFixture(t, "delete-only-a@example.test", "keep-b@example.test")
+	ownerA, ownerB := fixture.owners[0], fixture.owners[1]
+	fixture.seed(t, ownerA, "a")
+	fixture.seed(t, ownerB, "b")
+	fixture.requestDeletion(t, ownerA, "a")
+
+	completed, err := fixture.store.SweepDeletions(ctx, fixture.now)
+	if err != nil || completed != 1 {
+		t.Fatalf("sweep completed=%d err=%v", completed, err)
+	}
+
+	for _, table := range deletionTables {
+		var aRows, bRows int
+		if err := fixture.store.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM `+table+`
+			WHERE owner_id = ?`, ownerA).Scan(&aRows); err != nil {
+			t.Fatalf("count %s for A: %v", table, err)
+		}
+		if aRows != 0 {
+			t.Fatalf("%s retained %d rows for the deleted owner", table, aRows)
+		}
+		if err := fixture.store.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM `+table+`
+			WHERE owner_id = ?`, ownerB).Scan(&bRows); err != nil {
+			t.Fatalf("count %s for B: %v", table, err)
+		}
+		if bRows == 0 {
+			t.Fatalf("%s lost the surviving owner's rows", table)
+		}
+	}
+
+	var statusA, statusB string
+	if err := fixture.store.DB.QueryRowContext(ctx,
+		`SELECT status FROM users WHERE owner_id = ?`, ownerA).Scan(&statusA); err != nil {
+		t.Fatal(err)
+	}
+	if err := fixture.store.DB.QueryRowContext(ctx,
+		`SELECT status FROM users WHERE owner_id = ?`, ownerB).Scan(&statusB); err != nil {
+		t.Fatal(err)
+	}
+	if statusA != "DELETED" || statusB != "ACTIVE" {
+		t.Fatalf("user status A=%s B=%s", statusA, statusB)
+	}
+
+	var gmailState string
+	if err := fixture.store.DB.QueryRowContext(ctx, `SELECT state FROM gmail_connections
+		WHERE owner_id = ?`, ownerB).Scan(&gmailState); err != nil {
+		t.Fatal(err)
+	}
+	if gmailState != "ACTIVE" {
+		t.Fatalf("surviving Gmail connection state = %s", gmailState)
+	}
+
+	var bRequests int
+	if err := fixture.store.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM deletion_requests
+		WHERE owner_id = ?`, ownerB).Scan(&bRequests); err != nil {
+		t.Fatal(err)
+	}
+	if bRequests != 0 {
+		t.Fatalf("surviving owner gained %d deletion requests", bRequests)
+	}
+}
+
 func TestSweepDeletionsClearsEveryOwnerTableAndKeepsMinimumAudit(t *testing.T) {
 	ctx := context.Background()
 	fixture := newDeletionSweepFixture(t, "delete-a@example.test", "delete-b@example.test")
