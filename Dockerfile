@@ -5,7 +5,8 @@ WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
-RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/pam-api ./cmd/api
+RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/pam-api ./cmd/api \
+ && CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/pam-sweep ./cmd/sweep
 
 FROM debian:bookworm-slim
 RUN apt-get update \
@@ -13,7 +14,7 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/* \
  && useradd --system --uid 10001 --home-dir /app --create-home app \
  && mkdir -p /data && chown app:app /data
-COPY --from=build /out/pam-api /app/pam-api
+COPY --from=build /out/pam-api /out/pam-sweep /app/
 WORKDIR /app
 USER app
 EXPOSE 8080

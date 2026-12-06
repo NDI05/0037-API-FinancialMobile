@@ -38,14 +38,18 @@ jobs:
           go vet ./...
           go test ./... -count=1
           CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags='-s -w' -o /tmp/pam-api ./cmd/api
-          ls -l /tmp/pam-api
-          build_info="$(go version -m /tmp/pam-api)"
-          revision="$(awk '$2 ~ /^vcs.revision=/ {sub(/^vcs.revision=/, "", $2); print $2}' <<< "$build_info")"
-          modified="$(awk '$2 ~ /^vcs.modified=/ {sub(/^vcs.modified=/, "", $2); print $2}' <<< "$build_info")"
-          test "$revision" = "$GITHUB_SHA"
-          test "$modified" = false
-          printf 'binary_revision=%s binary_modified=%s\n' "$revision" "$modified"
-          printf 'build_sha256=%s\n' "$(sha256sum /tmp/pam-api | cut -d ' ' -f 1)"
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags='-s -w' -o /tmp/pam-sweep ./cmd/sweep
+          ls -l /tmp/pam-api /tmp/pam-sweep
+          for bin in pam-api pam-sweep; do
+            build_info="$(go version -m /tmp/$bin)"
+            revision="$(awk '$2 ~ /^vcs.revision=/ {sub(/^vcs.revision=/, "", $2); print $2}' <<< "$build_info")"
+            modified="$(awk '$2 ~ /^vcs.modified=/ {sub(/^vcs.modified=/, "", $2); print $2}' <<< "$build_info")"
+            test "$revision" = "$GITHUB_SHA"
+            test "$modified" = false
+            printf '%s_revision=%s %s_modified=%s\n' "$bin" "$revision" "$bin" "$modified"
+          done
+          printf 'build_sha256_api=%s\n' "$(sha256sum /tmp/pam-api | cut -d ' ' -f 1)"
+          printf 'build_sha256_sweep=%s\n' "$(sha256sum /tmp/pam-sweep | cut -d ' ' -f 1)"
 
       - name: Siapkan SSH
         env:
@@ -71,6 +75,8 @@ jobs:
           set -euo pipefail
           scp -i ~/.ssh/deploy_key -P "${DEPLOY_PORT:-22}" -o BatchMode=yes \
             /tmp/pam-api "$DEPLOY_USER@$DEPLOY_HOST:/tmp/pam-api.new"
+          scp -i ~/.ssh/deploy_key -P "${DEPLOY_PORT:-22}" -o BatchMode=yes \
+            /tmp/pam-sweep "$DEPLOY_USER@$DEPLOY_HOST:/tmp/pam-sweep.new"
 
       - name: Pasang dan restart dengan rollback
         env:
@@ -84,7 +90,11 @@ jobs:
           if [ -f /opt/pam-api/pam-api ]; then
             sudo -n cp -p /opt/pam-api/pam-api /opt/pam-api/pam-api.prev
           fi
+          if [ -f /opt/pam-api/pam-sweep ]; then
+            sudo -n cp -p /opt/pam-api/pam-sweep /opt/pam-api/pam-sweep.prev
+          fi
           sudo -n install -m 0755 /tmp/pam-api.new /opt/pam-api/pam-api
+          sudo -n install -m 0755 /tmp/pam-sweep.new /opt/pam-api/pam-sweep
           sudo -n systemctl restart pam-api
           ok=0
           for i in $(seq 1 20); do
@@ -96,14 +106,21 @@ jobs:
               sudo -n install -m 0755 /opt/pam-api/pam-api.prev /opt/pam-api/pam-api
               sudo -n systemctl restart pam-api
             fi
+            if [ -f /opt/pam-api/pam-sweep.prev ]; then
+              sudo -n install -m 0755 /opt/pam-api/pam-sweep.prev /opt/pam-api/pam-sweep
+            fi
             echo "deploy_failed_health" >&2
             exit 1
           fi
           staged_sha="$(sha256sum /tmp/pam-api.new | cut -d ' ' -f 1)"
           installed_sha="$(sha256sum /opt/pam-api/pam-api | cut -d ' ' -f 1)"
           test "$staged_sha" = "$installed_sha"
+          staged_sweep_sha="$(sha256sum /tmp/pam-sweep.new | cut -d ' ' -f 1)"
+          installed_sweep_sha="$(sha256sum /opt/pam-api/pam-sweep | cut -d ' ' -f 1)"
+          test "$staged_sweep_sha" = "$installed_sweep_sha"
           printf 'installed_sha256=%s\n' "$installed_sha"
-          rm -f /tmp/pam-api.new
+          printf 'installed_sweep_sha256=%s\n' "$installed_sweep_sha"
+          rm -f /tmp/pam-api.new /tmp/pam-sweep.new
           echo "deployed_ok"
           REMOTE
 
