@@ -35,12 +35,12 @@ func TestInternalDeletionSweepIsHiddenWithoutTokenAndRejectsBadToken(t *testing.
 	}
 }
 
-// TestDeletionWorkerRunsOnStartAndStop completes a pending request through the same lifecycle
-// main uses: Start performs one immediate tick and Stop waits for it to finish.
-func TestDeletionWorkerRunsOnStartAndStop(t *testing.T) {
+// TestDeletionWorkerPreflightOnlyOnStart pins the activation guard: starting the worker logs
+// aggregate queue state but does not delete anything until the first interval elapses.
+func TestDeletionWorkerPreflightOnlyOnStart(t *testing.T) {
 	h := newHarness(t)
-	h.register("worker-deletion@example.test")
-	token, _ := h.login("worker-deletion@example.test")
+	h.register("worker-preflight@example.test")
+	token, _ := h.login("worker-preflight@example.test")
 	status, deletion := h.request("POST", "/v1/deletion-requests", token, map[string]any{
 		"password": testPassword, "confirmation": "DELETE_WORKSPACE",
 	})
@@ -55,11 +55,43 @@ func TestDeletionWorkerRunsOnStartAndStop(t *testing.T) {
 		deletion_requests WHERE state = 'PENDING'`).Scan(&pending); err != nil {
 		t.Fatal(err)
 	}
-	if pending != 0 {
-		t.Fatalf("worker left %d pending requests", pending)
+	if pending != 1 {
+		t.Fatalf("preflight tick deleted %d pending requests before the first interval", 1-pending)
 	}
-	// The interval default is a full hour; the immediate tick must not wait for it.
 	if worker.interval != time.Hour {
 		t.Fatalf("worker interval = %s", worker.interval)
+	}
+}
+
+// TestDeletionWorkerSweepsOnScheduledTick proves the schedule, not a manual call, completes a
+// pending request once the interval elapses.
+func TestDeletionWorkerSweepsOnScheduledTick(t *testing.T) {
+	h := newHarness(t)
+	h.register("worker-tick@example.test")
+	token, _ := h.login("worker-tick@example.test")
+	status, deletion := h.request("POST", "/v1/deletion-requests", token, map[string]any{
+		"password": testPassword, "confirmation": "DELETE_WORKSPACE",
+	})
+	if status != 202 {
+		t.Fatalf("deletion request = %d %#v", status, deletion)
+	}
+	worker := NewDeletionWorker(h.api)
+	worker.interval = 20 * time.Millisecond
+	worker.Start()
+	defer worker.Stop()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		var pending int
+		if err := h.store.DB.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM
+			deletion_requests WHERE state = 'PENDING'`).Scan(&pending); err != nil {
+			t.Fatal(err)
+		}
+		if pending == 0 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("scheduled tick left %d pending requests", pending)
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }

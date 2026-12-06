@@ -29,8 +29,11 @@ Matriks data dan bukti pengujian ada di
 
 Pilih **satu** jalur utama:
 
-1. **In-process worker** — set `DELETION_SWEEP_ENABLED=true`. Worker berjalan sekali saat start,
-   lalu setiap interval, dan berhenti sebelum HTTP server drain. Tidak perlu cron.
+1. **In-process worker** — set `DELETION_SWEEP_ENABLED=true`. Saat start worker hanya menulis log
+   agregat (`"mode":"preflight"`) dan **tidak menghapus apa pun**; sweep pertama baru berjalan
+   setelah satu interval penuh, lalu setiap interval, dan berhenti sebelum HTTP server drain.
+   Tidak perlu cron. Jendela satu interval ini adalah kesempatan memeriksa dampak aktivasi;
+   hentikan API bila angka agregat tidak sesuai harapan.
 2. **Cron/systemd eksternal** — biarkan `DELETION_SWEEP_ENABLED=false`, build binary `sweep`, dan
    jadwalkan `sweep --once`. Ini berguna bila proses API tidak boleh memegang pekerjaan hapus atau
    bila operator ingin jadwal di luar siklus deploy API.
@@ -231,6 +234,11 @@ membagikan token di dokumen, tiket, atau log; simpan di secret manager dan rotas
 ## 10. Checklist setelah deploy
 
 - [ ] `DELETION_SWEEP_ENABLED=false` kecuali memang ingin worker in-process.
+- [ ] Sebelum menyalakan sweep, jalankan `sweep --dry-run` dan catat `pendingRequests`,
+      `pendingOwners`, serta `oldestRequestedAt`. Bila `pendingRequests > 0`, laporkan dampaknya
+      kepada pemilik dan tunggu otorisasi tertulis sebelum mengaktifkan worker/timer.
+- [ ] Setelah aktivasi, log `deletion_sweep` dengan `"mode":"preflight"` muncul pada tick pertama
+      dan belum ada data yang terhapus; verifikasi angka agregat sebelum interval berikutnya.
 - [ ] Bila memakai cron/systemd, binary `sweep` ikut ter-deploy dan dapat dieksekusi.
 - [ ] `sweep --dry-run` berhasil membaca database dan menampilkan JSON agregat.
 - [ ] Log `deletion_sweep` muncul setelah tick pertama (worker) atau setelah timer berjalan.

@@ -29,8 +29,10 @@ func NewDeletionWorker(api *Server) *DeletionWorker {
 		done: make(chan struct{})}
 }
 
-// Start launches the schedule and runs one sweep immediately so a pending request is not delayed
-// by a full interval after a restart.
+// Start launches the schedule. The first action is a report-only tick that logs aggregate queue
+// state; the first destructive sweep waits one full interval. This gives operators a window to see
+// how many pending requests activation would complete and to stop the worker before data is
+// destroyed. The default interval is one hour, well inside the seven-day R-08 SLA.
 func (w *DeletionWorker) Start() { go w.run() }
 
 // Stop waits for the current sweep to finish; call it before the HTTP server drains.
@@ -41,7 +43,7 @@ func (w *DeletionWorker) Stop() {
 
 func (w *DeletionWorker) run() {
 	defer close(w.done)
-	w.sweep()
+	w.logPending()
 	ticker := time.NewTicker(w.interval)
 	defer ticker.Stop()
 	for {
@@ -52,6 +54,27 @@ func (w *DeletionWorker) run() {
 			w.sweep()
 		}
 	}
+}
+
+// logPending is the preflight tick: it only reads aggregate counts so activation is observable
+// before the schedule is allowed to delete anything.
+func (w *DeletionWorker) logPending() {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	stats, err := w.api.Store.PendingDeletionStats(ctx)
+	if err != nil {
+		w.api.Log.Warn("deletion_sweep_failed", "stage", "stats", "error", err.Error())
+		return
+	}
+	attrs := []any{
+		"pendingRequests", stats.PendingRequests,
+		"pendingOwners", stats.PendingOwners,
+		"mode", "preflight",
+	}
+	if stats.OldestRequestedAt != nil {
+		attrs = append(attrs, "oldestRequestedAt", stats.OldestRequestedAt.UTC().Format(time.RFC3339))
+	}
+	w.api.Log.Info("deletion_sweep", attrs...)
 }
 
 func (w *DeletionWorker) sweep() {
