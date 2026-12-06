@@ -330,8 +330,8 @@ Keputusan Lead yang menunggu: kewajiban `sourceRef` pada kandidat impor Android 
 
 ## Sprint 5 — Backend R-08 — 6 Desember 2026 WIB
 
-Branch `work/sprint5-r08`, commit `5c7bbb9`; lane API digabung ke `work/sprint5-integration`
-`34a569b`. Remote ref terverifikasi. Merge/deploy/sweep host NOT RUN.
+Branch `work/sprint5-r08`, commit `6df8929`; lane API digabung ke `work/sprint5-integration`
+merge `fe079f1`. Remote ref terverifikasi. Merge/deploy/sweep host NOT RUN.
 
 | Gate | Status | Bukti ringkas |
 | --- | --- | --- |
@@ -339,7 +339,7 @@ Branch `work/sprint5-r08`, commit `5c7bbb9`; lane API digabung ke `work/sprint5-
 | Siklus dan receipt | **PASS** | `202` → `PENDING` → `COMPLETED`; sesi/refresh token dicabut; `COMPLETED` hanya setelah delete sukses; replay idempoten; receipt tetap terbaca. |
 | Guard worker | **PASS** | Cek owner `ACTIVE` pada klaim/listing Gmail, sebelum provider, saat simpan, due notification, dan `NotifyImported`; job queued/claimed tidak menulis setelah deletion. |
 | Jadwal sweep | **PASS (kode/tes)** | `cmd/sweep --dry-run|--once`; worker in-process default off, tick pertama report-only, sweep destruktif setelah interval. |
-| Isolasi dua pemilik | **PASS** | Owner A terhapus, owner B utuh; concurrent worker tepat satu pemenang; rollback owner gagal tidak menandai `COMPLETED`. |
+| Isolasi dua pemilik | **PASS** | `TestSweepDeletionLeavesOtherOwnerIntact`: hanya owner A dihapus; owner B tetap `ACTIVE` dan mempertahankan seluruh baris owner-bound serta koneksi Gmail. |
 | Katalog bersama | **PASS** | Inventaris tes memastikan `bank_catalog` dan `bank_import_sources` tidak ikut terhapus. |
 | Verifikasi | **PASS** | `go vet ./...` dan `go test ./... -count=1` PASS pada `5c7bbb9` dan integrasi `34a569b`. |
 | Live `COMPLETED` | **BLOCKED** | Belum ada akun Google uji kosong; host belum memakai branch integrasi. |
