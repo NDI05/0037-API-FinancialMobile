@@ -6,7 +6,32 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/pam/recap/backend-go/internal/store"
 )
+
+// TestOpenAPIResourcesCoverEveryHandlerField closes the shallow-body gap: the page envelope test
+// only checks top-level keys, so a field added to transactionJSON/categoryJSON could silently stay
+// undocumented. This walks the real serializer maps against the component schema.
+func TestOpenAPIResourcesCoverEveryHandlerField(t *testing.T) {
+	doc, _ := loadOpenAPI(t)
+	for _, tc := range []struct {
+		name   string
+		schema string
+		body   map[string]any
+	}{
+		{"transaction", "Transaction", transactionJSON(store.Transaction{})},
+		{"category", "Category", categoryJSON(store.Category{})},
+	} {
+		schema := openAPISchema(t, doc, tc.schema)
+		properties, _ := schema["properties"].(map[string]any)
+		for field := range tc.body {
+			if _, ok := properties[field]; !ok {
+				t.Fatalf("%s response field %q is missing from the %s schema", tc.name, field, tc.schema)
+			}
+		}
+	}
+}
 
 // openAPISchema resolves a named component schema so a contract test can compare it with a real
 // response body instead of only asserting that the JSON document parses.
