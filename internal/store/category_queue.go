@@ -164,8 +164,11 @@ func (s *Store) DueQueueOwners(ctx context.Context, now time.Time, limit int) ([
 	rows, err := s.DB.QueryContext(ctx,
 		`SELECT j.owner_id
 		 FROM category_jobs j
+		 JOIN users u ON u.owner_id = j.owner_id AND u.status = 'ACTIVE'
 		 LEFT JOIN category_queue_state q ON q.owner_id = j.owner_id
 		 WHERE j.state='PENDING' AND j.due_at_unix <= ?
+		   AND NOT EXISTS (SELECT 1 FROM deletion_requests d
+		     WHERE d.owner_id = j.owner_id AND d.state = 'PENDING')
 		 GROUP BY j.owner_id
 		 ORDER BY COALESCE(q.last_drain_at,'') ASC
 		 LIMIT ?`, now.UnixMilli(), limit)

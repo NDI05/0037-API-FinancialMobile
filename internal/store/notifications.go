@@ -227,6 +227,11 @@ func (s *Store) NotifyImported(ctx context.Context, ownerID string, transactionI
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
+	// Notification events are owner data. The same commit-time gate the finance writes use keeps a
+	// deleted or closing owner from receiving a new event after its workspace was swept.
+	if err := ensureNoDeletionTx(ctx, tx, ownerID); err != nil {
+		return err
+	}
 	// A transaction already linked to an event has been notified. Dropping it here makes the
 	// operation idempotent for overlapping batches too: reconciliation can race a delta notify and
 	// read a superset, and a retried caller may pass a batch that grew after the first attempt.
@@ -394,8 +399,12 @@ func (s *Store) PendingDeltaNotificationTransactions(ctx context.Context,
 	}
 	rows, err := s.DB.QueryContext(ctx, `SELECT t.owner_id, t.id
 		FROM transactions t
+		JOIN users u ON u.owner_id = t.owner_id AND u.status = 'ACTIVE'
 		WHERE t.notification_eligible = 1
 		  AND t.deleted_at IS NULL
+		  AND NOT EXISTS (
+		    SELECT 1 FROM deletion_requests dr
+		    WHERE dr.owner_id = t.owner_id AND dr.state = 'PENDING')
 		  AND NOT EXISTS (
 		    SELECT 1 FROM notification_event_transactions l
 		    WHERE l.owner_id = t.owner_id AND l.tx_id = t.id)
@@ -471,6 +480,7 @@ func (s *Store) DueNotificationDeliveries(ctx context.Context, now time.Time,
 		JOIN notification_events e ON e.owner_id = d.owner_id AND e.id = d.event_id
 		JOIN device_registrations dr ON dr.owner_id = d.owner_id AND dr.id = d.device_id
 		JOIN notification_preferences p ON p.owner_id = d.owner_id
+		JOIN users u ON u.owner_id = d.owner_id AND u.status = 'ACTIVE'
 		WHERE d.state IN ('PENDING', 'FAILED')
 		  AND (d.next_retry_at IS NULL OR d.next_retry_at <= ?)
 		  AND (d.claimed_until IS NULL OR d.claimed_until <= ?)
@@ -478,6 +488,8 @@ func (s *Store) DueNotificationDeliveries(ctx context.Context, now time.Time,
 		  AND p.enabled = 1
 		  AND dr.revoked_at IS NULL
 		  AND dr.push_token_ciphertext IS NOT NULL
+		  AND NOT EXISTS (SELECT 1 FROM deletion_requests del
+		    WHERE del.owner_id = d.owner_id AND del.state = 'PENDING')
 		ORDER BY COALESCE(d.next_retry_at, ''), d.rowid
 		LIMIT ?`, nowString(now), nowString(now), limit)
 	if err != nil {
@@ -515,7 +527,11 @@ func (s *Store) ClaimNotificationDelivery(ctx context.Context, ownerID, eventID,
 		WHERE owner_id = ? AND event_id = ? AND device_id = ?
 		  AND state IN ('PENDING', 'FAILED')
 		  AND (claimed_until IS NULL OR claimed_until <= ?)
-		  AND (next_retry_at IS NULL OR next_retry_at <= ?)`,
+		  AND (next_retry_at IS NULL OR next_retry_at <= ?)
+		  AND EXISTS (SELECT 1 FROM users u
+		    WHERE u.owner_id = notification_deliveries.owner_id AND u.status = 'ACTIVE')
+		  AND NOT EXISTS (SELECT 1 FROM deletion_requests del
+		    WHERE del.owner_id = notification_deliveries.owner_id AND del.state = 'PENDING')`,
 		nowString(now.Add(notificationDeliveryLease)), ownerID, eventID, deviceID,
 		nowString(now), nowString(now))
 	if err != nil {

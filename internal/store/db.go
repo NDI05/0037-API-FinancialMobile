@@ -19,8 +19,20 @@ import (
 //go:embed migrations/*.sql
 var migrationFiles embed.FS
 
-// Open connects to libSQL (remote) or a local file through the same database/sql driver.
+// Open connects to libSQL (remote) or a local file through the same database/sql driver and
+// applies pending migrations. It is the API startup path.
 func Open(ctx context.Context, database config.Database) (*sql.DB, error) {
+	return open(ctx, database, true)
+}
+
+// OpenExisting connects to an already-migrated database without applying migrations. Operational
+// commands use it so a cron tick cannot race the API's migration runner or introduce a schema
+// change outside a deploy.
+func OpenExisting(ctx context.Context, database config.Database) (*sql.DB, error) {
+	return open(ctx, database, false)
+}
+
+func open(ctx context.Context, database config.Database, migrate bool) (*sql.DB, error) {
 	url := database.URL
 	if strings.HasPrefix(url, "file:") && !strings.Contains(url, "?") {
 		// Foreign keys are off by default in SQLite. The migrations and acceptance tests rely on
@@ -48,9 +60,11 @@ func Open(ctx context.Context, database config.Database) (*sql.DB, error) {
 		db.Close()
 		return nil, fmt.Errorf("ping database: %w", err)
 	}
-	if err := Migrate(ctx, db, time.Now); err != nil {
-		db.Close()
-		return nil, err
+	if migrate {
+		if err := Migrate(ctx, db, time.Now); err != nil {
+			db.Close()
+			return nil, err
+		}
 	}
 	return db, nil
 }

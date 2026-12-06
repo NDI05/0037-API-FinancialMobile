@@ -173,6 +173,47 @@ func TestCategoryLLMFailsClosedWithoutVerifiedPrices(t *testing.T) {
 	}
 }
 
+func TestDeletionSweepConfigurationDefaultsAndValidation(t *testing.T) {
+	base := map[string]string{"APP_ENV": "development"}
+	cfg, err := Load(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Deletion.SweepEnabled {
+		t.Fatal("deletion sweep must be off by default")
+	}
+	if cfg.Deletion.SweepInterval != time.Hour {
+		t.Fatalf("default interval = %s", cfg.Deletion.SweepInterval)
+	}
+
+	enabled := map[string]string{"APP_ENV": "development", "DELETION_SWEEP_ENABLED": "true",
+		"DELETION_SWEEP_INTERVAL_MINUTES": "5"}
+	cfg, err = Load(enabled)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.Deletion.SweepEnabled || cfg.Deletion.SweepInterval != 5*time.Minute {
+		t.Fatalf("deletion config = %+v", cfg.Deletion)
+	}
+
+	for _, value := range []string{"0", "-1", "1441", "not-a-number"} {
+		t.Run("interval "+value, func(t *testing.T) {
+			_, err := Load(map[string]string{"APP_ENV": "development",
+				"DELETION_SWEEP_INTERVAL_MINUTES": value})
+			if err == nil || !strings.Contains(err.Error(), "DELETION_SWEEP_INTERVAL_MINUTES") {
+				t.Fatalf("interval %q error = %v", value, err)
+			}
+		})
+	}
+	t.Run("invalid enabled switch", func(t *testing.T) {
+		_, err := Load(map[string]string{"APP_ENV": "development",
+			"DELETION_SWEEP_ENABLED": "yes"})
+		if err == nil || !strings.Contains(err.Error(), "DELETION_SWEEP_ENABLED") {
+			t.Fatalf("invalid switch error = %v", err)
+		}
+	})
+}
+
 func TestGmailConfigurationDefaultsAndValidation(t *testing.T) {
 	base := map[string]string{"APP_ENV": "test", "DATABASE_URL": "file:./data/gmail-test.db"}
 	cfg, err := Load(base)

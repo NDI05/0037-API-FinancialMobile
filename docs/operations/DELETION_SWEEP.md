@@ -1,0 +1,246 @@
+# Runbook sweep penghapusan workspace (R-08)
+
+Dokumen ini menjelaskan cara menjalankan dan memantau penghapusan workspace Finance Mobile.
+Matriks data dan bukti pengujian ada di
+[laporan R-08](../reports/evidence/R08_DELETION_MATRIX_2026-12-06.md).
+
+## 1. Model keamanan
+
+- Satu request `PENDING` = satu pemilik. Sweep menghapus seluruh baris milik pemilik dalam satu
+  transaksi, anak lebih dulu, lalu menandai akun `DELETED` dan request `COMPLETED`.
+- Bila satu delete gagal, transaksi di-rollback. Tidak ada state setengah terhapus dan
+  `COMPLETED` tidak ditulis.
+- Sweep idempoten. Request yang sudah `COMPLETED` tidak diproses lagi; dua worker yang tumpang
+  tindih tetap menghasilkan satu completion.
+- `bank_catalog` dan `bank_import_sources` adalah konfigurasi bersama dan tidak pernah dihapus.
+- Yang dipertahankan untuk audit: tombstone `users` (`status = 'DELETED'`, `display_name = NULL`),
+  `deletion_requests` beserta receipt, baris `consents`, sesi `auth_sessions` yang sudah revoked,
+  dan angka agregat `usage_counters`/`category_usage` dengan `scope = '*'`.
+- Sweep **tidak** menghapus data dari backup, snapshot, replica, atau arsip penyedia database.
+  Lihat bagian 8.
+
+## 2. Konfigurasi
+
+| Variabel | Default | Arti |
+| --- | --- | --- |
+| `DELETION_SWEEP_ENABLED` | `false` | Menyalakan worker in-process di `pam-api`. |
+| `DELETION_SWEEP_INTERVAL_MINUTES` | `60` | Interval worker, 1..1440 menit. |
+| `INTERNAL_SWEEP_TOKEN` | kosong | Bila diisi, mengaktifkan `POST /v1/internal/sweep` dengan header `x-internal-token`. Kosong berarti route tidak ada (`404`). |
+
+Pilih **satu** jalur utama:
+
+1. **In-process worker** — set `DELETION_SWEEP_ENABLED=true`. Saat start worker hanya menulis log
+   agregat (`"mode":"preflight"`) dan **tidak menghapus apa pun**; sweep pertama baru berjalan
+   setelah satu interval penuh, lalu setiap interval, dan berhenti sebelum HTTP server drain.
+   Tidak perlu cron. Jendela satu interval ini adalah kesempatan memeriksa dampak aktivasi;
+   hentikan API bila angka agregat tidak sesuai harapan.
+2. **Cron/systemd eksternal** — biarkan `DELETION_SWEEP_ENABLED=false`, build binary `sweep`, dan
+   jadwalkan `sweep --once`. Ini berguna bila proses API tidak boleh memegang pekerjaan hapus atau
+   bila operator ingin jadwal di luar siklus deploy API.
+
+Menjalankan keduanya tidak merusak data, tetapi tidak disarankan karena dua transaksi besar dapat
+saling menunggu di SQLite/libSQL.
+
+## 3. Perintah manual
+
+Binary dibangun dari repo:
+
+```bash
+./scripts/go.sh build -o bin/sweep ./cmd/sweep
+sudo install -m 0755 bin/sweep /opt/pam-api/sweep
+```
+
+Perintah selalu memakai environment database yang sama dengan API (`DATABASE_URL`,
+`DATABASE_AUTH_TOKEN`, `DATA_ENCRYPTION_KEY`, `DATA_KEY_VERSION`). Muat file environment yang
+dipakai service, lalu:
+
+```bash
+# Hanya membaca antrean; tidak menghapus apa pun.
+bin/sweep --dry-run
+
+# Menyelesaikan semua request PENDING.
+bin/sweep --once
+```
+
+Tepat satu dari `--once` atau `--dry-run` wajib. Tanpa flag, kedua flag sekaligus, atau argumen
+tambahan akan ditolak dan proses keluar non-zero.
+
+Contoh output (agregat, tanpa data pribadi):
+
+```json
+{"mode":"dry-run","pendingRequests":3,"pendingOwners":3,"oldestRequestedAt":"2026-12-05T02:11:00Z","remainingRequests":3,"remainingOwners":3}
+{"mode":"once","pendingRequests":3,"pendingOwners":3,"oldestRequestedAt":"2026-12-05T02:11:00Z","completed":3,"remainingRequests":0,"remainingOwners":0}
+```
+
+`cmd/sweep` membuka database yang **sudah dimigrasikan** melalui `store.OpenExisting`; perintah ini
+tidak menjalankan migrasi, sehingga cron tidak bisa berlomba dengan proses migrasi API atau
+mengubah skema di luar deploy. Jalankan API/migrasi lebih dulu, lalu jalankan perintah ini hanya
+dari host yang berwenang dan dengan kredensial produksi yang benar.
+
+## 4. Jadwal systemd
+
+Build dan pasang binary di samping `pam-api`, lalu buat unit berikut. Sesuaikan `User`,
+`WorkingDirectory`, dan `EnvironmentFile` dengan host.
+
+`/etc/systemd/system/pam-deletion-sweep.service`:
+
+```ini
+[Unit]
+Description=Finance Mobile workspace deletion sweep
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=pam
+WorkingDirectory=/opt/pam-api
+EnvironmentFile=/etc/pam/pam-api.env
+ExecStart=/opt/pam-api/sweep --once
+TimeoutStartSec=15min
+```
+
+`/etc/systemd/system/pam-deletion-sweep.timer`:
+
+```ini
+[Unit]
+Description=Run Finance Mobile workspace deletion sweep every hour
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=60min
+AccuracySec=1min
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+```
+
+Aktifkan:
+
+```bash
+sudo systemctl daemon-reload
+sudo systemctl enable --now pam-deletion-sweep.timer
+systemctl list-timers pam-deletion-sweep.timer
+```
+
+`Persistent=true` menjalankan jadwal yang terlewat setelah host mati. Cek hasil manual:
+
+```bash
+systemctl status pam-deletion-sweep.service
+journalctl -u pam-deletion-sweep.service -n 50 --no-pager
+```
+
+## 5. Jadwal cron
+
+Alternatif jika host memakai cron. Pastikan environment diekspor ke proses:
+
+```cron
+17 * * * * cd /opt/pam-api && set -a && . /etc/pam/pam-api.env && set +a && ./sweep --once >> /var/log/pam-deletion-sweep.log 2>&1
+```
+
+Batasi permission log (`0600`, milik operator) karena isinya hanya agregat, tetapi tetap merupakan
+data operasional. Rotasi log mengikuti kebijakan host.
+
+## 6. Monitoring dan alert
+
+Log worker in-process memakai event `deletion_sweep`; kegagalan memakai
+`deletion_sweep_failed` dengan `stage`, `completed`, dan `error`. Field yang aman dipakai:
+
+- `pendingRequests`, `pendingOwners`
+- `oldestRequestedAt`
+- `completed`
+- `ms`
+
+Alarm yang disarankan:
+
+1. **SLA** — `oldestRequestedAt` lebih tua dari 7 hari saat masih ada `PENDING`.
+2. **Gagal berulang** — `deletion_sweep_failed` muncul dua tick berturut-turut.
+3. **Antrean tidak turun** — `pendingRequests` tidak berubah setelah minimal dua interval.
+4. **Sweep mati** — tidak ada log `deletion_sweep` sama sekali selama lebih dari dua interval
+   (worker in-process) atau timer `inactive`/`failed` (cron/systemd).
+
+Query pemeriksaan manual (agregat, aman dari isi finansial):
+
+```sql
+SELECT COUNT(*) AS pending_requests,
+       COUNT(DISTINCT owner_id) AS pending_owners,
+       MIN(requested_at) AS oldest_request
+FROM deletion_requests
+WHERE state = 'PENDING';
+
+SELECT state, COUNT(*) FROM deletion_requests GROUP BY state;
+```
+
+Jangan menyalin owner id, email, receipt token, atau isi transaksi ke tiket/chat. Bila perlu
+investigasi, gunakan akses database terbatas dan catat hanya aggregate.
+
+## 7. Retry, kegagalan, dan pemulihan
+
+- Sweep berikutnya otomatis mencoba lagi request yang masih `PENDING`. Tidak perlu reset manual.
+- Bila satu owner gagal, owner itu di-rollback dan tetap `PENDING`; owner lain tetap diproses pada
+  putaran yang sama. Error agregat muncul di log/exit code, dan request yang gagal dicoba lagi
+  pada sweep berikutnya.
+- Bila error berulang pada owner yang sama, hentikan worker/timer, periksa constraint atau
+  trigger yang gagal, lalu jalankan `sweep --dry-run`. Jangan menghapus baris manual satu per satu
+  tanpa persetujuan; itu memutus jaminan atomik dan audit.
+- Setelah masalah diperbaiki, jalankan `sweep --once` dan pastikan `remainingRequests = 0`.
+- Bila proses mati di tengah sweep, transaksi database akan rollback. Tidak ada state setengah
+  selesai; request tetap `PENDING`.
+- Untuk menonaktifkan sementara: set `DELETION_SWEEP_ENABLED=false` dan restart API, atau
+  `systemctl disable --now pam-deletion-sweep.timer`. Ini tidak mengembalikan data yang sudah
+  dihapus.
+
+## 8. Backup, snapshot, dan restore
+
+Sweep hanya mengubah database utama. Backup, snapshot penyedia, replica, dan arsip log tidak
+ditulis ulang oleh sweep. **Durasi retensi backup belum ditetapkan pemilik**, jadi jangan
+menyatakan bahwa data sudah hilang dari backup sampai kebijakan resmi disetujui dan diverifikasi.
+
+Pernyataan yang benar untuk saat ini:
+
+> Data dihapus dari database utama. Salinan di backup/snapshot/replica mengikuti kebijakan retensi
+> infrastruktur yang berlaku dan dapat bertahan sampai jendela retensi tersebut berakhir.
+
+Bila snapshot dipulihkan, data lama dapat muncul kembali. Sebelum melayani trafik:
+
+1. Identifikasi request `COMPLETED` yang datanya ada di snapshot.
+2. Kembalikan request tersebut ke `PENDING` (contoh di bawah), lalu jalankan `sweep --once`.
+3. Verifikasi `remainingRequests = 0` dan jalankan smoke test login/receipt.
+
+Contoh hanya untuk operator yang sudah memverifikasi snapshot:
+
+```sql
+UPDATE deletion_requests
+SET state = 'PENDING', completed_at = NULL, aggregates_deleted = 0
+WHERE state = 'COMPLETED'
+  AND requested_at <= '2026-12-06T00:00:00Z';
+```
+
+Jangan menjalankan contoh ini tanpa memastikan timestamp snapshot. Sweep tetap idempoten, tetapi
+request yang salah direset hanya menghasilkan pekerjaan no-op atau penghapusan ulang yang sah.
+
+## 9. Endpoint manual
+
+Bila `INTERNAL_SWEEP_TOKEN` diisi, endpoint berikut tersedia:
+
+```bash
+curl -sS -X POST https://api.example/v1/internal/sweep \
+  -H "x-internal-token: $INTERNAL_SWEEP_TOKEN"
+```
+
+Respons `{"completed":N}`. Tanpa token terkonfigurasi endpoint menjawab `404`; token salah
+menjawab `401`. Endpoint ini memakai fungsi store yang sama dengan worker dan `cmd/sweep`. Jangan
+membagikan token di dokumen, tiket, atau log; simpan di secret manager dan rotasi bila bocor.
+
+## 10. Checklist setelah deploy
+
+- [ ] `DELETION_SWEEP_ENABLED=false` kecuali memang ingin worker in-process.
+- [ ] Sebelum menyalakan sweep, jalankan `sweep --dry-run` dan catat `pendingRequests`,
+      `pendingOwners`, serta `oldestRequestedAt`. Bila `pendingRequests > 0`, laporkan dampaknya
+      kepada pemilik dan tunggu otorisasi tertulis sebelum mengaktifkan worker/timer.
+- [ ] Setelah aktivasi, log `deletion_sweep` dengan `"mode":"preflight"` muncul pada tick pertama
+      dan belum ada data yang terhapus; verifikasi angka agregat sebelum interval berikutnya.
+- [ ] Bila memakai cron/systemd, binary `sweep` ikut ter-deploy dan dapat dieksekusi.
+- [ ] `sweep --dry-run` berhasil membaca database dan menampilkan JSON agregat.
+- [ ] Log `deletion_sweep` muncul setelah tick pertama (worker) atau setelah timer berjalan.
+- [ ] Alarm SLA dan kegagalan berulang aktif di monitoring.
+- [ ] Tim operasi mengetahui bahwa backup belum tentu ikut terhapus dan durasinya masih pending.

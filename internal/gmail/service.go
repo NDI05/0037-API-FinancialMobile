@@ -66,6 +66,20 @@ var ErrSyncCooldown = errors.New("gmail sync cooldown active")
 // that state would never drain, so the request is rejected until the owner reconnects.
 var ErrNeedsReauth = errors.New("gmail connection needs reauthorization")
 
+// ensureOwnerWritable is the worker-side gate. It runs before a cached token is reused, before a
+// refresh/provider call, before every listed page and before every message fetch, so a job claimed
+// just before a workspace deletion cannot keep spending the old grant.
+func (s *Service) ensureOwnerWritable(ctx context.Context, ownerID string) error {
+	writable, err := s.Store.OwnerWritable(ctx, ownerID)
+	if err != nil {
+		return err
+	}
+	if !writable {
+		return store.ErrAccountInactive
+	}
+	return nil
+}
+
 // SyncCooldownError carries the remaining cooldown for the HTTP 429 response.
 type SyncCooldownError struct {
 	RetryAfter time.Duration
@@ -270,6 +284,12 @@ func (s *Service) Callback(ctx context.Context, code, state string) CallbackResu
 		default:
 			return CallbackResult{Status: "error", Reason: "state_invalid"}
 		}
+	}
+	if err := s.ensureOwnerWritable(ctx, ownerID); err != nil {
+		if errors.Is(err, store.ErrAccountInactive) {
+			return CallbackResult{Status: "error", Reason: "account_inactive"}
+		}
+		return CallbackResult{Status: "error", Reason: "store_failed"}
 	}
 	if strings.TrimSpace(code) == "" {
 		return CallbackResult{Status: "error", Reason: "access_denied"}
@@ -668,6 +688,15 @@ func (s *Service) RunOnce(ctx context.Context) (SyncReport, error) {
 	}
 	report := SyncReport{Connections: len(connections)}
 	for _, connection := range connections {
+		// The listing already excludes closed owners; this re-check also covers a deletion that
+		// landed between the list query and this iteration, before any token is used.
+		if err := s.ensureOwnerWritable(ctx, connection.OwnerID); err != nil {
+			if errors.Is(err, store.ErrAccountInactive) {
+				continue
+			}
+			report.Failures++
+			continue
+		}
 		if skip, reason := s.syncBackoff(connection); skip {
 			report.Failures++
 			s.Log.Info("gmail_sync_backoff", "reason", reason)
@@ -846,6 +875,9 @@ func (s *Service) deltaPending(ctx context.Context, ownerID string) bool {
 // accessToken reuses the sealed access token until shortly before expiry, then refreshes it from
 // the sealed refresh token. Reusing the token keeps a backfill run from refreshing once per call.
 func (s *Service) accessToken(ctx context.Context, connection store.GmailConnection) (string, error) {
+	if err := s.ensureOwnerWritable(ctx, connection.OwnerID); err != nil {
+		return "", err
+	}
 	now := s.Now()
 	if connection.AccessToken != "" &&
 		connection.AccessTokenExpiresAt.After(now.Add(2*time.Minute)) {
