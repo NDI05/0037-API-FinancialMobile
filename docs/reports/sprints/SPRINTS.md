@@ -372,3 +372,21 @@ Residual yang dicatat: email di `admin_invitations`, pseudonim di `login_attempt
 `admin_audit`, grant OAuth/watch Google di sisi provider, dan concurrency libSQL remote. Rincian di
 [`DELETION_SWEEP.md`](../../operations/DELETION_SWEEP.md) §11 dan
 [`R08_DELETION_MATRIX_2026-12-06.md`](../evidence/R08_DELETION_MATRIX_2026-12-06.md).
+
+## Sprint 5 — Gmail recovery — 8 Desember 2026 WIB
+
+Branch `work/sprint5-gmail-recovery`, basis `bafb011`, commit `c0d0e21`; remote ref terverifikasi.
+Merge/deploy NOT RUN.
+
+| Gate | Status | Bukti ringkas |
+| --- | --- | --- |
+| Tipifikasi 404 | **PASS** | `history.list` 404 menjadi `history_expired`; `messages.get` 404 menjadi `message_gone`; `users.stop` 404 berarti tidak ada watch. Satu pesan terhapus tidak lagi memicu pemindaian history. |
+| Pesan terhapus | **PASS** | `TestRecoverySkipsDeletedMessageInsteadOfLooping`: dua pesan sehat diimpor, satu skip `message_missing`, tidak ada job terbuka, tick berikutnya tidak mengulang skip atau menggandakan baris. |
+| Status jujur | **PASS** | `TestRecoveryStatusStaysFailedWhenReplayCursorExpires`: replay gagal tetap `history_expired`, bukan `idle`, `last_success_at` tidak maju, dan baris hasil pemindaian dipertahankan. |
+| Anchor pemulihan | **PASS** | `TestRecoveryStartIgnoresNoopSuccessStamp` dan `TestRecoveryWindowClampedToRetentionAndActiveBankFilter`: anchor memakai penyelesaian DELTA bersih minus satu detik, bukan `last_attempt_at`, dan dijepit retensi serta bank aktif. |
+| Resume dan replay | **PASS** | Restart di tengah pemindaian melanjutkan checkpoint tanpa duplikat; replay dari baseline hanya menghasilkan duplikat dan tetap mengimpor pesan yang tiba selama pemindaian. |
+| Notifikasi | **PASS** | Recovery/replay senyap; DELTA berikutnya menautkan tepat satu event per transaksi baru. |
+| Verifikasi | **PASS** | `gofmt` bersih, `go vet ./...`, `go test ./... -count=1`, dan `go test ./internal/gmail ./internal/store ./internal/push -race -count=1` PASS di `c0d0e21`. |
+| Live recovery | **BLOCKED** | Permintaan penghapusan masih `PENDING`, tindakan data UAT belum disetujui, dan akses host belum tersedia. Kandidat read-only jendela `[2026-12-05, 2026-12-09)`: Mandiri 10 pada halaman (`has_more=true`, bukan total) dan Jago 4; kelayakan impor belum dibuktikan. |
+
+Bukti: [`GMAIL_RECOVERY_2026-12-08.md`](../evidence/GMAIL_RECOVERY_2026-12-08.md).
