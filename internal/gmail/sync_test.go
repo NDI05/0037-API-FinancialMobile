@@ -789,9 +789,9 @@ func TestRecoveryResumesFromCheckpoint(t *testing.T) {
 	f := newSyncFixture(t)
 	f.Service.Settings.MaxPagesPerRun = 1
 	connection := f.connect(t, "100")
-	if err := f.Store.RecordGmailSuccess(ctx, f.Owner, f.Now.Add(-72*time.Hour)); err != nil {
-		t.Fatal(err)
-	}
+	// The mailbox has been connected and last synced 72 hours ago; a success stamp cannot predate
+	// the connection, and without a completed DELTA, connected_at is the recovery anchor.
+	setCoverageStart(t, f, f.Now.Add(-72*time.Hour))
 	connection, err := f.Store.GetGmailConnection(ctx, f.Owner)
 	if err != nil {
 		t.Fatal(err)

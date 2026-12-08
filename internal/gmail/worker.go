@@ -409,32 +409,43 @@ func (s *Service) recoverHistory(ctx context.Context, connection store.GmailConn
 }
 
 // recoveryWindowStart is the lower bound of a cursor-expiry rescan. It is the oldest trustworthy
-// coverage point, never the newest: last_success_at (written only by a completed unit), the newest
-// delta that finished with no error, and connected_at (a mailbox that never completed a delta) are
-// all safe lower bounds, and the retention window clamps the result. LastAttemptAt is deliberately
-// absent: an attempt proves nothing about coverage, and using it silently skipped every retained
-// message older than the previous tick — a narrow window that still reported success.
+// coverage point, never the newest: a completed DELTA with no error (minus one second of overlap) is
+// the only proof that the mailbox was replayed through an instant, and connected_at is the safe
+// lower bound when no such DELTA exists. last_success_at is used only as an additional, older bound
+// next to a completed DELTA, because backfill months and source-gate closes also stamp it without
+// ever verifying the cursor. LastAttemptAt is deliberately absent: an attempt proves nothing about
+// coverage, and using it silently skipped every retained message older than the previous tick — a
+// narrow window that still reported success. The retention window clamps the result.
 func (s *Service) recoveryWindowStart(ctx context.Context, connection store.GmailConnection,
 	end time.Time) time.Time {
-	start := connection.LastSuccessAt
-	if anchor, ok, err := s.Store.LastCompletedGmailDeltaAt(ctx, connection.OwnerID); err == nil && ok {
+	start := time.Time{}
+	if anchor, ok, err := s.Store.LastCompletedGmailDeltaAt(ctx, connection.OwnerID); ok {
 		// One second of overlap: a message that raced the final history page must be re-scanned
 		// (a duplicate) rather than skipped by a scan window that starts marginally too late.
-		if overlap := anchor.Add(-time.Second); start.IsZero() || overlap.Before(start) {
-			start = overlap
+		start = anchor.Add(-time.Second)
+		if !connection.LastSuccessAt.IsZero() && connection.LastSuccessAt.Before(start) {
+			start = connection.LastSuccessAt
 		}
-	} else if err != nil {
-		s.Log.Warn("gmail_recovery_anchor_failed")
-	}
-	if start.IsZero() {
+	} else {
+		if err != nil {
+			s.Log.Warn("gmail_recovery_anchor_failed")
+		}
+		// No completed DELTA: last_success_at may come from a backfill month, a no-source close or
+		// an earlier mailbox, so it cannot narrow the scan. Fall back to the current mailbox's
+		// connected_at and rescan everything retained since then.
 		start = connection.ConnectedAt
+		if start.IsZero() {
+			start = connection.LastSuccessAt
+		}
 	}
 	retentionStart := retention.NewWindow(end).Start
 	if start.IsZero() || start.Before(retentionStart) {
 		start = retentionStart
 	}
-	if start.After(end) {
-		start = end
+	if !start.Before(end) {
+		// A future/equal anchor would produce an empty query that still claims coverage. Scan the
+		// full retained window instead of reporting a sync over nothing.
+		start = retentionStart
 	}
 	return start.Truncate(time.Second)
 }

@@ -137,6 +137,74 @@ func TestRecoveryStartIgnoresNoopSuccessStamp(t *testing.T) {
 	}
 }
 
+// A success stamp can be written by work that never verified the cursor (a backfill month, or a
+// source-gate close). With no completed DELTA in the job log, that stamp is not coverage: the scan
+// must start at connected_at (clamped by retention) instead of trusting the recent stamp and
+// skipping the retained backlog.
+func TestRecoveryStartFallsBackToConnectedAtWhenSuccessStampIsPoisoned(t *testing.T) {
+	ctx := context.Background()
+	f := recoveryFixture(t)
+	connected := f.Now.Add(-90 * 24 * time.Hour)
+	if _, err := f.Store.DB.Exec(`DELETE FROM gmail_sync_jobs WHERE owner_id = ? AND kind = 'DELTA'`,
+		f.Owner); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Store.DB.Exec(`UPDATE gmail_connections SET last_success_at = ?,
+		connected_at = ? WHERE owner_id = ?`, f.Now.UTC().Format(time.RFC3339),
+		connected.UTC().Format(time.RFC3339), f.Owner); err != nil {
+		t.Fatal(err)
+	}
+	f.Provider.OnHistory = answerHistory(true, HistoryPage{LatestHistoryID: "900"})
+	f.Provider.OnList = func(context.Context, string, string) (MessageList, error) {
+		return MessageList{}, nil
+	}
+	if err := f.Service.runDelta(ctx, f.connection(t), "access-1"); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.Provider.ListQueries) == 0 {
+		t.Fatal("recovery made no list call")
+	}
+	want := connected.Unix()
+	if got := queryAfter(t, f.Provider.ListQueries[0]); got != want {
+		t.Fatalf("recovery started at %d, want connected_at %d (not the unverified success stamp)",
+			got, want)
+	}
+}
+
+// Closing an open delta because the owner has no eligible source is bookkeeping, not a sync. It
+// must not stamp last_success_at or last_sync_at: the status screen would otherwise report a
+// successful Gmail sync for a tick that made no provider call at all.
+func TestNoEligibleSourceCloseDoesNotStampSyncSuccess(t *testing.T) {
+	ctx := context.Background()
+	f := newPollingFixture(t, 1)
+	f.connect(t, "100")
+	before := f.connection(t)
+	if _, err := f.Store.DB.Exec(`DELETE FROM user_banks WHERE owner_id = ?`, f.Owner); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Store.EnsureGmailDeltaJob(ctx, f.Owner, f.Now.Add(-48*time.Hour), f.Now, f.Now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Service.RunOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	after := f.connection(t)
+	if after.SyncState != "idle" {
+		t.Fatalf("sync state = %q, want idle", after.SyncState)
+	}
+	if !after.LastSuccessAt.Equal(before.LastSuccessAt) {
+		t.Fatalf("no-source close advanced last_success_at: %s -> %s", before.LastSuccessAt,
+			after.LastSuccessAt)
+	}
+	if !after.LastSyncAt.Equal(before.LastSyncAt) {
+		t.Fatalf("no-source close advanced last_sync_at: %s -> %s", before.LastSyncAt,
+			after.LastSyncAt)
+	}
+	if job, open, err := f.Store.OpenGmailDeltaJob(ctx, f.Owner); err != nil || open {
+		t.Fatalf("delta job left open: %v err=%v", job.ID, err)
+	}
+}
+
 // A legacy recovery token has no sealed window bounds, so its Gmail page token belongs to another
 // query. The worker must restart the scan with an empty page token instead of replaying it.
 func TestLegacyRecoveryTokenRestartsInsteadOfReusingStalePageToken(t *testing.T) {
@@ -564,5 +632,167 @@ func TestRecoverySilentAndDeltaNotifiesEachNewTransactionOnce(t *testing.T) {
 	}
 	if memberships != 2 {
 		t.Fatalf("replayed delta duplicated memberships: %d", memberships)
+	}
+}
+
+// A second cursor-expiry scan over the same messages may only re-count duplicates. Nothing new may
+// be imported, no skip may appear, and a following clean delta must report zero duplicates.
+func TestSecondRecoveryScanImportsNothingAndDoesNotDuplicate(t *testing.T) {
+	ctx := context.Background()
+	f := recoveryFixture(t)
+	calls := 0
+	f.Provider.OnHistory = func(context.Context, string, string) (HistoryPage, error) {
+		calls++
+		switch calls {
+		case 1, 3: // the initial expiry and a later one
+			return HistoryPage{}, expiredHistory()
+		default: // replay pages are empty: the scan already covered the backlog
+			return HistoryPage{LatestHistoryID: "900"}, nil
+		}
+	}
+	f.Provider.OnList = func(context.Context, string, string) (MessageList, error) {
+		return MessageList{Messages: []MessageRef{{ID: "m1"}, {ID: "m2"}}}, nil
+	}
+	f.Provider.RawByID = map[string]RawMessage{
+		"m1": {ID: "m1", Raw: rawEmail("Pembayaran Berhasil!", livinBodyFor("22 Nov 2026 09:00:00"))},
+		"m2": {ID: "m2", Raw: rawEmail("Pembayaran Berhasil!", livinBodyFor("23 Nov 2026 10:00:00"))},
+	}
+
+	if err := f.Service.runDelta(ctx, f.connection(t), "access-1"); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.transactionCount(t); got != 2 {
+		t.Fatalf("first recovery imported %d rows, want 2", got)
+	}
+	if reasons := skippedReasons(t, f); len(reasons) != 0 {
+		t.Fatalf("first recovery skipped rows: %v", reasons)
+	}
+
+	// The cursor expires again, so the same backlog is scanned a second time.
+	if err := f.Service.runDelta(ctx, f.connection(t), "access-1"); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.transactionCount(t); got != 2 {
+		t.Fatalf("second scan duplicated rows: %d", got)
+	}
+	var imported, duplicates int
+	if err := f.Store.DB.QueryRow(`SELECT imported_count, duplicate_count FROM gmail_sync_jobs
+		WHERE owner_id = ? AND kind = 'DELTA' AND last_error_code = 'history_expired'
+		ORDER BY rowid DESC LIMIT 1`, f.Owner).Scan(&imported, &duplicates); err != nil {
+		t.Fatal(err)
+	}
+	if imported != 0 || duplicates != 2 {
+		t.Fatalf("second scan imported=%d duplicates=%d, want 0/2", imported, duplicates)
+	}
+
+	// A normal delta after the second recovery has nothing to fetch and must not report duplicates.
+	if err := f.Service.runDelta(ctx, f.connection(t), "access-1"); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.transactionCount(t); got != 2 {
+		t.Fatalf("post-recovery delta changed rows: %d", got)
+	}
+	var deltaImported, deltaDuplicates int
+	if err := f.Store.DB.QueryRow(`SELECT imported_count, duplicate_count FROM gmail_sync_jobs
+		WHERE owner_id = ? AND kind = 'DELTA' AND state = 'COMPLETE'
+		  AND COALESCE(last_error_code, '') = ''
+		ORDER BY rowid DESC LIMIT 1`, f.Owner).Scan(&deltaImported, &deltaDuplicates); err != nil {
+		t.Fatal(err)
+	}
+	if deltaImported != 0 || deltaDuplicates != 0 {
+		t.Fatalf("clean delta imported=%d duplicates=%d, want 0/0", deltaImported, deltaDuplicates)
+	}
+	if cursor := f.connection(t).HistoryCursor; cursor != "900" {
+		t.Fatalf("cursor = %q, want stable 900", cursor)
+	}
+}
+
+// FCM semantics for a historical recovery: the scan and its replay emit no event, delivery or
+// eligibility marker. Each later DELTA transaction produces exactly one event membership, and a
+// provider replay of an already committed id produces none.
+func TestRecoveryNotificationSilentAndDeltaEmitsOneEventPerTransaction(t *testing.T) {
+	ctx := context.Background()
+	f := recoveryFixture(t)
+	if _, err := f.Store.UpsertNotificationPreferences(ctx, f.Owner, true, "notice-v1",
+		f.Now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Store.RegisterDevice(ctx, f.Owner, "install-1", "ANDROID",
+		"push-token-1", f.Now); err != nil {
+		t.Fatal(err)
+	}
+	f.Service.Notifier = f.Store
+	calls := 0
+	f.Provider.OnHistory = func(context.Context, string, string) (HistoryPage, error) {
+		calls++
+		switch calls {
+		case 1:
+			return HistoryPage{}, expiredHistory()
+		case 2: // replay after the scan: silent
+			return HistoryPage{LatestHistoryID: "900"}, nil
+		case 3:
+			return HistoryPage{MessageIDs: []string{"d1"}, LatestHistoryID: "1000"}, nil
+		case 4: // the provider lists the same committed id again
+			return HistoryPage{MessageIDs: []string{"d1"}, LatestHistoryID: "1000"}, nil
+		default:
+			return HistoryPage{MessageIDs: []string{"d2"}, LatestHistoryID: "1010"}, nil
+		}
+	}
+	f.Provider.OnList = func(context.Context, string, string) (MessageList, error) {
+		return MessageList{Messages: []MessageRef{{ID: "r1"}, {ID: "r2"}}}, nil
+	}
+	f.Provider.RawByID = map[string]RawMessage{
+		"r1": {ID: "r1", Raw: rawEmail("Pembayaran Berhasil!", livinBodyFor("22 Nov 2026 09:00:00"))},
+		"r2": {ID: "r2", Raw: rawEmail("Pembayaran Berhasil!", livinBodyFor("23 Nov 2026 10:00:00"))},
+		"d1": {ID: "d1", Raw: rawEmail("Pembayaran Berhasil!", livinBodyFor("24 Nov 2026 02:00:00"))},
+		"d2": {ID: "d2", Raw: rawEmail("Pembayaran Berhasil!", livinBodyFor("24 Nov 2026 03:00:00"))},
+	}
+	run := func() {
+		t.Helper()
+		if err := f.Service.runDelta(ctx, f.connection(t), "access-1"); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	run() // recovery scan + replay
+	if got := f.transactionCount(t); got != 2 {
+		t.Fatalf("recovery rows = %d, want 2", got)
+	}
+	if events, deliveries, eligible := notificationCounts(t, f); events != 0 || deliveries != 0 ||
+		eligible != 0 {
+		t.Fatalf("recovery notified: events=%d deliveries=%d eligible=%d", events, deliveries,
+			eligible)
+	}
+
+	run() // delta d1
+	if events, deliveries, eligible := notificationCounts(t, f); events != 1 || deliveries != 1 ||
+		eligible != 0 {
+		t.Fatalf("first delta: events=%d deliveries=%d eligible=%d", events, deliveries, eligible)
+	}
+	run() // provider replays d1: no second event
+	if events, deliveries, _ := notificationCounts(t, f); events != 1 || deliveries != 1 {
+		t.Fatalf("replayed delta duplicated events=%d deliveries=%d", events, deliveries)
+	}
+	run() // delta d2: one more event
+	events, deliveries, eligible := notificationCounts(t, f)
+	if events != 2 || deliveries != 2 || eligible != 0 {
+		t.Fatalf("second delta: events=%d deliveries=%d eligible=%d", events, deliveries, eligible)
+	}
+	var memberships, distinct int
+	if err := f.Store.DB.QueryRow(`SELECT COUNT(*), COUNT(DISTINCT tx_id)
+		FROM notification_event_transactions WHERE owner_id = ?`, f.Owner).
+		Scan(&memberships, &distinct); err != nil {
+		t.Fatal(err)
+	}
+	if memberships != 2 || distinct != 2 {
+		t.Fatalf("event membership = %d rows / %d transactions, want one per new transaction",
+			memberships, distinct)
+	}
+	run() // empty delta: nothing new, nothing notified
+	if events, deliveries, _ := notificationCounts(t, f); events != 2 || deliveries != 2 {
+		t.Fatalf("empty delta changed events=%d deliveries=%d", events, deliveries)
+	}
+	if got := f.transactionCount(t); got != 4 {
+		t.Fatalf("transactions = %d, want 4", got)
 	}
 }

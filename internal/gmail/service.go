@@ -862,7 +862,11 @@ func (s *Service) finishNoEligibleSource(ctx context.Context, connection store.G
 	if err := s.Store.ClearGmailSyncRequest(ctx, connection.OwnerID, now, now); err != nil {
 		s.Log.Warn("gmail_sync_request_clear_failed")
 	}
-	if err := s.Store.UpdateGmailSyncState(ctx, connection.OwnerID, "idle", "", "", now, now); err != nil {
+	// "idle" only closes the manual-sync marker. No provider call happened, so neither last_sync_at
+	// nor last_success_at may move: a sync that never ran must not look like one on the status
+	// screen or become a coverage anchor for cursor recovery.
+	if err := s.Store.UpdateGmailSyncState(ctx, connection.OwnerID, "idle", "", "",
+		time.Time{}, now); err != nil {
 		s.Log.Warn("gmail_sync_state_failed")
 	}
 }
