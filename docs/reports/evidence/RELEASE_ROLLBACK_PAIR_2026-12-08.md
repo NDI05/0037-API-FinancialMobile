@@ -159,10 +159,12 @@ go test ./... -count=1
 bash scripts/deploy/test-release-pair.sh # 10 kasus, 57 assertion
 ```
 
-## Kandidat integrasi `10fca93` — 8 Desember 2026
+## Kandidat integrasi kode `10fca93` — 8 Desember 2026
 
-Setelah lane privacy digabung, kandidat deploy menjadi `10fca93` (release pair + migrasi `036` +
-`pam-privacy`). Build Linux/amd64 dari tree bersih pada SHA tersebut:
+Setelah lane privacy digabung, kandidat deploy kode menjadi `10fca93` (release pair + migrasi `036`
++ `pam-privacy`). Branch tip `501171c` hanya menambah dokumen ini; checksum runtime mengikuti SHA
+`main` hasil merge dan wajib diverifikasi ulang oleh workflow. Build Linux/amd64 dari tree kode
+`10fca93`:
 
 | Binary | SHA-256 | VCS |
 | --- | --- | --- |
