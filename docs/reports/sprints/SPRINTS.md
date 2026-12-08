@@ -387,6 +387,7 @@ Merge/deploy NOT RUN.
 | Resume dan replay | **PASS** | Restart di tengah pemindaian melanjutkan checkpoint tanpa duplikat; replay dari baseline hanya menghasilkan duplikat dan tetap mengimpor pesan yang tiba selama pemindaian. |
 | Notifikasi | **PASS** | Recovery/replay senyap; DELTA berikutnya menautkan tepat satu event per transaksi baru. |
 | Verifikasi | **PASS** | `gofmt` bersih, `go vet ./...`, `go test ./... -count=1`, dan `go test ./internal/gmail ./internal/store ./internal/push -race -count=1` PASS di `c0d0e21`. |
+| Kompatibilitas `036` | **PASS** | Merge uji dengan `origin/work/sprint5-integration` `10fca93` di worktree terpisah: tidak ada konflik kode; konflik hanya pada `PROGRESS.md`/`SPRINTS.md` additive. `go vet`, `go test ./...`, dan race subset PASS dengan 36 migrasi; tidak ada migrasi `037`. |
 | Live recovery | **BLOCKED** | Permintaan penghapusan masih `PENDING`, tindakan data UAT belum disetujui, dan akses host belum tersedia. Kandidat read-only jendela `[2026-12-05, 2026-12-09)`: Mandiri 10 pada halaman (`has_more=true`, bukan total) dan Jago 4; kelayakan impor belum dibuktikan. |
 
 Bukti: [`GMAIL_RECOVERY_2026-12-08.md`](../evidence/GMAIL_RECOVERY_2026-12-08.md).

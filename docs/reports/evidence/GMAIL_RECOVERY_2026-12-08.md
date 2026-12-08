@@ -65,6 +65,27 @@ Tes regresi baru di `internal/gmail/recovery_gap_test.go`:
 | `TestRecoveryStatusStaysFailedWhenReplayCursorExpires` | Replay yang tetap kedaluwarsa tidak menghasilkan `idle`, mempertahankan `history_expired`, tidak memajukan `last_success_at`, dan mempertahankan baris hasil pemindaian. |
 | `TestRecoverySilentAndDeltaNotifiesEachNewTransactionOnce` | Recovery/replay tidak membuat event, delivery, atau marker; DELTA berikutnya menautkan tepat satu event per transaksi baru. |
 
+## Kompatibilitas dengan integrasi 036
+
+`origin/work/sprint5-integration` kini berada di `10fca93` dan memuat migrasi `036` (pembatalan
+request hapus). Lane ini tidak menambah migrasi, sehingga tidak memakai `037` dan tidak menyentuh
+`036` atau berkas privacy.
+
+Pemeriksaan merge sementara di worktree terpisah (tidak di-push dan tidak mengubah branch lane)
+menghasilkan konflik hanya pada dua dokumen additive, `PROGRESS.md` dan `SPRINTS.md`; keduanya
+diselesaikan dengan mempertahankan kedua sisi. Pada pohon hasil merge:
+
+| Pemeriksaan | Hasil |
+| --- | --- |
+| `gofmt -l internal/gmail internal/store` | bersih, tanpa output |
+| `go vet ./...` | PASS |
+| `go test ./... -count=1` | PASS, termasuk `cmd/pam-privacy` dan suite migrasi yang mengharapkan 36 migrasi |
+| `go test ./internal/gmail ./internal/store ./internal/push -race -count=1` | PASS |
+
+Tidak ada konflik pada kode Gmail/store. Branch lane tetap berbasis `bafb011`; saat Lead
+menggabungkan, konflik dokumen di atas diselesaikan dengan menggabungkan baris/segmen, bukan memilih
+salah satu sisi.
+
 ## Kandidat pada jendela pemulihan
 
 Penghitungan read-only `check_bank_mail` untuk jendela `[2026-12-05, 2026-12-09)`:
