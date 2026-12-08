@@ -159,4 +159,18 @@ go test ./... -count=1
 bash scripts/deploy/test-release-pair.sh # 10 kasus, 57 assertion
 ```
 
+## Kandidat integrasi `10fca93` — 8 Desember 2026
+
+Setelah lane privacy digabung, kandidat deploy menjadi `10fca93` (release pair + migrasi `036` +
+`pam-privacy`). Build Linux/amd64 dari tree bersih pada SHA tersebut:
+
+| Binary | SHA-256 | VCS |
+| --- | --- | --- |
+| `pam-api` | `06b24556…e2fa0` | `vcs.revision=10fca93…bd82`, `modified=false` |
+| `pam-sweep` | `a3c8b6d9…331c9` | sama |
+| `pam-privacy` | `37c34b95…491ef` | sama; binary operator satu kali, bukan pasangan layanan |
+
+`go vet ./...` dan `go test ./... -count=1` PASS pada tree yang sama; harness rollback tetap
+10 kasus/57 assertion. Persetujuan deploy harus menyebut SHA `main` hasil merge, bukan `84f0b3f`.
+
 Untuk build referensi Linux/amd64 dan pemeriksaan stempel VCS, lihat §3.
