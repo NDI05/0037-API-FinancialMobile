@@ -2,7 +2,7 @@
 
 **Status:** PASS untuk perbaikan kode dan pengujian terisolasi. Bukti live **BLOCKED**.
 **Lingkungan:** worktree `fm-sprint5-gmail`, branch `work/sprint5-gmail-recovery`, basis
-`bafb011`, commit perbaikan `c0d0e21` dan `f4cdf60`. Database uji SQLite sementara dan fake
+`bafb011`, commit perbaikan `c0d0e21`, `f4cdf60`, dan `7e87581`. Database uji SQLite sementara dan fake
 provider; tidak ada database UAT/produksi yang ditulis.
 **Data:** tidak ada isi email, subjek ber-PII, nominal, ID pesan, token, atau kredensial yang
 dicatat. Laporan hanya memuat angka agregat dan nama berkas.
@@ -49,16 +49,16 @@ keanggotaan, bukan dua event.
 
 ## Bukti pengujian
 
-Perintah dan hasil pada commit `f4cdf60` (branch ini):
+Perintah dan hasil pada commit `7e87581` (branch ini):
 
 | Pemeriksaan | Hasil |
 | --- | --- |
 | `gofmt -l internal/gmail internal/store` | bersih, tanpa output |
 | `go vet ./...` | PASS |
-| `go test ./... -count=1` | PASS; `internal/gmail` 8,9 dtk, `internal/httpapi` 30,4 dtk, `internal/store` 6,9 dtk, seluruh paket `ok` |
-| `go test ./internal/gmail ./internal/store ./internal/push -race -count=1` | PASS; 119,0 dtk / 125,6 dtk / 1,7 dtk |
+| `go test ./... -count=1` | PASS; `internal/gmail` 9,7 dtk, `internal/httpapi` 32,7 dtk, `internal/store` 7,4 dtk, seluruh paket `ok` |
+| `go test ./internal/gmail ./internal/store ./internal/push -race -count=1` | PASS; 115,1 dtk / 120,3 dtk / 1,6 dtk |
 
-Empat belas tes regresi di `internal/gmail/recovery_gap_test.go`:
+Lima belas tes regresi di `internal/gmail/recovery_gap_test.go`:
 
 | Tes | Yang dikunci |
 | --- | --- |
@@ -75,6 +75,7 @@ Empat belas tes regresi di `internal/gmail/recovery_gap_test.go`:
 | `TestRecoveryStatusStaysFailedWhenReplayCursorExpires` | Replay yang tetap kedaluwarsa tidak menghasilkan `idle`, mempertahankan `history_expired`, tidak memajukan `last_success_at`, dan mempertahankan baris hasil pemindaian. |
 | `TestRecoverySilentAndDeltaNotifiesEachNewTransactionOnce` | Recovery/replay tidak membuat event, delivery, atau marker; DELTA berikutnya menautkan tepat satu event per transaksi baru. |
 | `TestSecondRecoveryScanImportsNothingAndDoesNotDuplicate` | Pemindaian recovery kedua atas backlog yang sama mengimpor 0 baris dan mencatat 2 duplikat; delta bersih berikutnya mencatat 0 impor dan 0 duplikat; kursor stabil. |
+| `TestRecoveryReplayImportsArrivalWithZeroDuplicates` | Pesan yang tiba setelah batas akhir pemindaian diimpor oleh replay dari baseline tepat satu kali dengan 0 duplikat; tick berikutnya tidak menggandakan. |
 | `TestRecoveryNotificationSilentAndDeltaEmitsOneEventPerTransaction` | Recovery/replay tanpa event/delivery/marker; setiap transaksi DELTA baru menghasilkan tepat satu event dan satu delivery; id yang diputar ulang provider tidak menambah event; delta kosong tidak mengubah apa pun. |
 
 ## Kompatibilitas dengan integrasi 036
@@ -198,4 +199,4 @@ notifikasi.
 | `internal/gmail/service.go` | `last_success_at` hanya dari unit yang selesai; penutupan `no_eligible_source` tidak menstempel `last_sync_at`/`last_success_at`; klasifikasi `message_missing`. |
 | `internal/store/gmail.go` | `LastCompletedGmailDeltaAt` sebagai anchor cakupan yang durable. |
 | `internal/gmail/sync_test.go` | Fixture resume dibuat konsisten (`connected_at` = `last_success_at` = 72 jam lalu) sesuai anchor baru. |
-| `internal/gmail/recovery_gap_test.go` | Empat belas tes regresi untuk seluruh skenario di atas. |
+| `internal/gmail/recovery_gap_test.go` | Lima belas tes regresi untuk seluruh skenario di atas. |
