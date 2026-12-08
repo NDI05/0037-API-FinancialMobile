@@ -87,7 +87,11 @@ func providerError(status int, body ...[]byte) error {
 		}
 		return ErrUnauthorized
 	case http.StatusNotFound:
-		return &APIError{Status: status, Code: "not_found", Expired: true}
+		// A bare 404 says nothing about which resource was missing. The caller that owns the
+		// request types it: history.list turns it into an expired cursor, messages.get into a
+		// deleted message, users.stop into "no watch". Typing it here as "expired" made a deleted
+		// notification look like an expired cursor and sent the worker into a rescan loop.
+		return &APIError{Status: status, Code: "not_found"}
 	case http.StatusTooManyRequests:
 		return &APIError{Status: status, Code: "rate_limited"}
 	case http.StatusInternalServerError, http.StatusBadGateway, http.StatusServiceUnavailable,
@@ -130,6 +134,23 @@ func IsHistoryExpired(err error) bool {
 		return apiErr.Expired
 	}
 	return false
+}
+
+// IsMessageGone reports a 404 from messages.get: the message was listed (history or search) but has
+// since been deleted or hidden from the mailbox view. It is a per-message condition with no recovery
+// value for the cursor, so callers count it as a typed skip instead of failing the page.
+func IsMessageGone(err error) bool {
+	var apiErr *APIError
+	if AsAPIError(err, &apiErr) {
+		return apiErr.Code == "message_gone"
+	}
+	return false
+}
+
+// isNotFound reports any provider 404. Only the request owner may reinterpret it.
+func isNotFound(err error) bool {
+	var apiErr *APIError
+	return AsAPIError(err, &apiErr) && apiErr.Status == http.StatusNotFound
 }
 
 // AsAPIError is a small errors.As wrapper kept local so callers do not import errors twice.
@@ -186,6 +207,11 @@ func (p *GoogleProvider) GetMessage(ctx context.Context, accessToken, id string)
 	payload, err := p.do(ctx, http.MethodGet,
 		p.endpoint("/users/me/messages/"+url.PathEscape(id), values), accessToken, nil)
 	if err != nil {
+		if isNotFound(err) {
+			// The message left the mailbox between the list/history call and this fetch. It is not
+			// a cursor problem: never retry it and never trigger a history rescan for it.
+			return RawMessage{}, &APIError{Status: http.StatusNotFound, Code: "message_gone"}
+		}
 		return RawMessage{}, err
 	}
 	var body struct {
@@ -255,7 +281,7 @@ func (p *GoogleProvider) Watch(ctx context.Context, accessToken, topic string) (
 func (p *GoogleProvider) StopWatch(ctx context.Context, accessToken string) error {
 	_, err := p.do(ctx, http.MethodPost, p.endpoint("/users/me/stop", nil), accessToken,
 		map[string]any{})
-	if err != nil && IsHistoryExpired(err) {
+	if err != nil && isNotFound(err) {
 		// users.stop reports 404 when no watch exists; that already satisfies the disconnect goal.
 		return nil
 	}
@@ -273,6 +299,11 @@ func (p *GoogleProvider) History(ctx context.Context, accessToken, startHistoryI
 	}
 	payload, err := p.do(ctx, http.MethodGet, p.endpoint("/users/me/history", values), accessToken, nil)
 	if err != nil {
+		if isNotFound(err) {
+			// This is the only 404 that means "the cursor is older than Gmail's history window".
+			return HistoryPage{}, &APIError{Status: http.StatusNotFound, Code: "history_expired",
+				Expired: true}
+		}
 		return HistoryPage{}, err
 	}
 	var body struct {

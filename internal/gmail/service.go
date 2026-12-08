@@ -777,14 +777,19 @@ func (s *Service) RunOnce(ctx context.Context) (SyncReport, error) {
 		}
 		ownerCtx := withOwner(ctx, connection.OwnerID)
 		if deltaDue {
-			if err := s.runDelta(ownerCtx, connection, token); err != nil {
+			completed, runErr := s.runDeltaUnit(ownerCtx, connection, token)
+			if runErr != nil {
 				report.Failures++
-				s.recordFailure(ctx, connection, err, "delta")
+				s.recordFailure(ctx, connection, runErr, "delta")
 				continue
 			}
 			report.Deltas++
-			if err := s.Store.RecordGmailSuccess(ctx, connection.OwnerID, s.Now()); err != nil {
-				s.Log.Warn("gmail_record_success_failed")
+			// A bounded page or an unconfirmed recovery replay is work, not proof of sync. Only a
+			// cursor that actually advanced may stamp last_success_at.
+			if completed {
+				if err := s.Store.RecordGmailSuccess(ctx, connection.OwnerID, s.Now()); err != nil {
+					s.Log.Warn("gmail_record_success_failed")
+				}
 			}
 			if refreshed, refreshErr := s.Store.GetGmailConnection(ctx, connection.OwnerID); refreshErr == nil {
 				connection = refreshed
@@ -793,14 +798,17 @@ func (s *Service) RunOnce(ctx context.Context) (SyncReport, error) {
 		// Round-robin staging: one backfill unit per tick after the delta, never a full window in
 		// one pass. The month job carries its own page checkpoint, so restarts resume safely.
 		if backfillDue {
-			if err := s.runBackfill(ownerCtx, connection, token); err != nil {
+			completed, runErr := s.runBackfillUnit(ownerCtx, connection, token)
+			if runErr != nil {
 				report.Failures++
-				s.recordFailure(ctx, connection, err, "backfill")
+				s.recordFailure(ctx, connection, runErr, "backfill")
 				continue
 			}
 			report.Backfills++
-			if err := s.Store.RecordGmailSuccess(ctx, connection.OwnerID, s.Now()); err != nil {
-				s.Log.Warn("gmail_record_success_failed")
+			if completed {
+				if err := s.Store.RecordGmailSuccess(ctx, connection.OwnerID, s.Now()); err != nil {
+					s.Log.Warn("gmail_record_success_failed")
+				}
 			}
 		}
 	}
@@ -854,7 +862,11 @@ func (s *Service) finishNoEligibleSource(ctx context.Context, connection store.G
 	if err := s.Store.ClearGmailSyncRequest(ctx, connection.OwnerID, now, now); err != nil {
 		s.Log.Warn("gmail_sync_request_clear_failed")
 	}
-	if err := s.Store.UpdateGmailSyncState(ctx, connection.OwnerID, "idle", "", "", now, now); err != nil {
+	// "idle" only closes the manual-sync marker. No provider call happened, so neither last_sync_at
+	// nor last_success_at may move: a sync that never ran must not look like one on the status
+	// screen or become a coverage anchor for cursor recovery.
+	if err := s.Store.UpdateGmailSyncState(ctx, connection.OwnerID, "idle", "", "",
+		time.Time{}, now); err != nil {
 		s.Log.Warn("gmail_sync_state_failed")
 	}
 }
@@ -938,6 +950,10 @@ func classifyError(err error) string {
 		return ""
 	case errors.Is(err, ErrUnauthorized):
 		return "needs_reauth"
+	case IsMessageGone(err):
+		// A deleted notification says nothing about the cursor and must never be reported as an
+		// expired history window.
+		return ReasonMessageMissing
 	case IsHistoryExpired(err):
 		return "history_expired"
 	}

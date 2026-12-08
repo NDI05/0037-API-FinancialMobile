@@ -1018,6 +1018,29 @@ func (s *Store) FinishGmailSyncJob(ctx context.Context, ownerID, jobID, state, e
 	return err
 }
 
+// LastCompletedGmailDeltaAt is the durable coverage anchor for cursor-expiry recovery: the finish
+// time of the newest delta that advanced the cursor with no error. Recovery jobs and no-op ticks are
+// excluded by the empty error code, so a failed recovery can never move the scan window forward.
+// Ordering uses rowid (insertion order) because a delta per owner is serialized and the RFC3339
+// text timestamps are not a strict chronological sort once fractional seconds differ.
+func (s *Store) LastCompletedGmailDeltaAt(ctx context.Context, ownerID string) (time.Time, bool, error) {
+	var finished sql.NullString
+	err := s.DB.QueryRowContext(ctx, `SELECT finished_at FROM gmail_sync_jobs
+		WHERE owner_id = ? AND kind = 'DELTA' AND state = 'COMPLETE'
+		  AND COALESCE(last_error_code, '') = '' AND finished_at IS NOT NULL
+		ORDER BY rowid DESC LIMIT 1`, ownerID).Scan(&finished)
+	if errors.Is(err, sql.ErrNoRows) {
+		return time.Time{}, false, nil
+	}
+	if err != nil {
+		return time.Time{}, false, err
+	}
+	if !finished.Valid || finished.String == "" {
+		return time.Time{}, false, nil
+	}
+	return parseTime(finished.String), true, nil
+}
+
 // CompletedGmailBackfillMonths reports which rolling-window months already finished cleanly.
 func (s *Store) CompletedGmailBackfillMonths(ctx context.Context, ownerID string,
 	since time.Time) (map[string]bool, error) {

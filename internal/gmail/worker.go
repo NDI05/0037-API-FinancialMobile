@@ -31,17 +31,25 @@ type pageProgress struct {
 // bank whose source was activated later (for example Jago on an older account).
 func (s *Service) runBackfill(ctx context.Context, connection store.GmailConnection,
 	accessToken string) error {
+	_, err := s.runBackfillUnit(ctx, connection, accessToken)
+	return err
+}
+
+// runBackfillUnit reports whether this tick actually finished a month. A bounded page is progress,
+// not a completed sync, so the coordinator must not stamp last_success_at for it.
+func (s *Service) runBackfillUnit(ctx context.Context, connection store.GmailConnection,
+	accessToken string) (bool, error) {
 	if err := s.ensureOwnerWritable(ctx, connection.OwnerID); err != nil {
-		return err
+		return false, err
 	}
 	gate, err := s.loadSourceGate(ctx, connection.OwnerID)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if !gate.eligible() {
 		// No selected bank has an active import source: do not scan, and do not fabricate an
 		// empty month job. The next tick re-checks after the owner selects/activates a source.
-		return nil
+		return false, nil
 	}
 	now := s.Now()
 	if month, ok := s.nextBackfillMonth(ctx, connection, now); ok {
@@ -49,28 +57,28 @@ func (s *Service) runBackfill(ctx context.Context, connection store.GmailConnect
 	}
 	target, ok, err := s.nextBankBackfill(ctx, connection, now)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if !ok {
-		return nil
+		return false, nil
 	}
 	return s.runBankBackfill(ctx, connection, accessToken, gate.onlyBank(target.BankID), target, now)
 }
 
 // runMonthBackfill runs the legacy all-bank scan for one WIB month.
 func (s *Service) runMonthBackfill(ctx context.Context, connection store.GmailConnection,
-	accessToken string, gate *sourceGate, month string, now time.Time) error {
+	accessToken string, gate *sourceGate, month string, now time.Time) (bool, error) {
 	start, end := monthWindow(month)
 	job, err := s.Store.EnsureGmailBackfillJob(ctx, connection.OwnerID, month, start, end, now)
 	if err != nil {
-		return err
+		return false, err
 	}
 	job, err = s.Store.StartGmailSyncJob(ctx, connection.OwnerID, job.ID, now)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if err := s.Store.UpdateGmailSyncState(ctx, connection.OwnerID, "backfill", "", "", time.Time{}, now); err != nil {
-		return err
+		return false, err
 	}
 	progress, err := s.importMonthPagesWithGate(ctx, connection, accessToken, gate, month,
 		job.PageToken, "backfill:"+job.ID, "", func(page pageProgress) error {
@@ -80,14 +88,14 @@ func (s *Service) runMonthBackfill(ctx context.Context, connection store.GmailCo
 		})
 	if err != nil {
 		s.failJob(ctx, connection, job, err)
-		return err
+		return false, err
 	}
 	if !progress.Done {
 		// Bounded run: the next tick resumes from the persisted page token.
-		return nil
+		return false, nil
 	}
 	if err := s.Store.FinishGmailSyncJob(ctx, connection.OwnerID, job.ID, "COMPLETE", "", s.Now()); err != nil {
-		return err
+		return false, err
 	}
 	// The last backfill month completed: open the category window immediately instead of leaving
 	// the freshly imported transactions queued behind the next two-hour window.
@@ -96,34 +104,37 @@ func (s *Service) runMonthBackfill(ctx context.Context, connection store.GmailCo
 			s.Log.Warn("category_queue_release_failed", "error", err.Error())
 		}
 	}
-	return s.Store.UpdateGmailSyncState(ctx, connection.OwnerID, "idle", "", "", s.Now(), s.Now())
+	if err := s.Store.UpdateGmailSyncState(ctx, connection.OwnerID, "idle", "", "", s.Now(), s.Now()); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // runBankBackfill scans one retained month for exactly one bank. The scoped gate limits both the
 // Gmail query and the source attribution, and TrackImportJobBanks records only this bank so the
 // other banks keep the coverage they already earned.
 func (s *Service) runBankBackfill(ctx context.Context, connection store.GmailConnection,
-	accessToken string, gate *sourceGate, target store.BankBackfillTarget, now time.Time) error {
+	accessToken string, gate *sourceGate, target store.BankBackfillTarget, now time.Time) (bool, error) {
 	if err := s.ensureOwnerWritable(ctx, connection.OwnerID); err != nil {
-		return err
+		return false, err
 	}
 	if gate == nil || !gate.eligible() {
 		// The source was deactivated between detection and this tick. Do not create an empty job.
-		return nil
+		return false, nil
 	}
 	start, end := monthWindow(target.MonthID)
 	job, err := s.Store.EnsureGmailBankBackfillJob(ctx, connection.OwnerID, target.MonthID,
 		target.BankID, start, end, now)
 	if err != nil {
-		return err
+		return false, err
 	}
 	job, err = s.Store.StartGmailSyncJob(ctx, connection.OwnerID, job.ID, now)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if err := s.Store.UpdateGmailSyncState(ctx, connection.OwnerID, "backfill", "", "",
 		time.Time{}, now); err != nil {
-		return err
+		return false, err
 	}
 	progress, err := s.importMonthPagesWithGate(ctx, connection, accessToken, gate,
 		target.MonthID, job.PageToken, "bank-backfill:"+job.ID, "", func(page pageProgress) error {
@@ -133,44 +144,56 @@ func (s *Service) runBankBackfill(ctx context.Context, connection store.GmailCon
 		})
 	if err != nil {
 		s.failJob(ctx, connection, job, err)
-		return err
+		return false, err
 	}
 	if !progress.Done {
 		// The persisted page token resumes this bank/month on the next tick.
-		return nil
+		return false, nil
 	}
 	if err := s.Store.FinishGmailSyncJob(ctx, connection.OwnerID, job.ID, "COMPLETE", "", s.Now()); err != nil {
-		return err
+		return false, err
 	}
-	return s.Store.UpdateGmailSyncState(ctx, connection.OwnerID, "idle", "", "", s.Now(), s.Now())
+	if err := s.Store.UpdateGmailSyncState(ctx, connection.OwnerID, "idle", "", "", s.Now(), s.Now()); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // syncDelta applies the Gmail history cursor. An expired cursor falls back to a staged re-scan of
-// the current month, then resumes from a fresh profile history id.
+// the retained backlog, then resumes from a captured profile history id.
 func (s *Service) runDelta(ctx context.Context, connection store.GmailConnection,
 	accessToken string) error {
+	_, err := s.runDeltaUnit(ctx, connection, accessToken)
+	return err
+}
+
+// runDeltaUnit returns completed=true only when this unit advanced the mailbox cursor. The
+// coordinator uses that signal for last_success_at: a bounded page, an ineligible owner and a
+// recovery whose replay could not be confirmed are work, not proof that the mailbox is in sync.
+func (s *Service) runDeltaUnit(ctx context.Context, connection store.GmailConnection,
+	accessToken string) (bool, error) {
 	if err := s.ensureOwnerWritable(ctx, connection.OwnerID); err != nil {
-		return err
+		return false, err
 	}
 	gate, err := s.loadSourceGate(ctx, connection.OwnerID)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if !gate.eligible() {
 		// Same gate as backfill and recovery: no verified active source means no history scan.
-		return nil
+		return false, nil
 	}
 	now := s.Now()
 	job, err := s.Store.EnsureGmailDeltaJob(ctx, connection.OwnerID, now.Add(-48*time.Hour), now, now)
 	if err != nil {
-		return err
+		return false, err
 	}
 	job, err = s.Store.StartGmailSyncJob(ctx, connection.OwnerID, job.ID, now)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if err := s.Store.UpdateGmailSyncState(ctx, connection.OwnerID, "delta", "", "", time.Time{}, now); err != nil {
-		return err
+		return false, err
 	}
 	// A recovery run encodes its month/baseline/checkpoint in the sealed page token. Resume there
 	// before touching history.list, otherwise a bounded recovery would restart from page one.
@@ -192,13 +215,13 @@ func (s *Service) runDelta(ctx context.Context, connection store.GmailConnection
 				return s.recoverHistory(ctx, connection, accessToken, gate, job, "history_expired")
 			}
 			s.failJob(ctx, connection, job, listErr)
-			return listErr
+			return false, listErr
 		}
 		progress, err := s.importHistoryMessages(ctx, connection, accessToken, gate,
 			job, page.MessageIDs, !replay)
 		if err != nil {
 			s.failJob(ctx, connection, job, err)
-			return err
+			return false, err
 		}
 		job.Seen += progress.Seen
 		job.Imported += progress.Imported
@@ -210,7 +233,11 @@ func (s *Service) runDelta(ctx context.Context, connection store.GmailConnection
 		}
 		job.PagesDone++
 		if pageToken == "" {
-			return s.Store.CompleteGmailDelta(ctx, job, latest, connection.SyncRequestedAt, s.Now())
+			if err := s.Store.CompleteGmailDelta(ctx, job, latest, connection.SyncRequestedAt,
+				s.Now()); err != nil {
+				return false, err
+			}
+			return true, nil
 		}
 		checkpoint := pageToken
 		if replay {
@@ -218,10 +245,10 @@ func (s *Service) runDelta(ctx context.Context, connection store.GmailConnection
 		}
 		if err := s.Store.CheckpointGmailSyncJob(ctx, connection.OwnerID, job.ID, checkpoint,
 			job.Seen, job.Imported, job.Duplicates, job.Skipped, job.PagesDone, s.Now()); err != nil {
-			return err
+			return false, err
 		}
 	}
-	return nil
+	return false, nil
 }
 
 const (
@@ -280,38 +307,33 @@ func decodeRecoveryState(raw string) (recoveryState, bool) {
 // The scan is bounded by MaxPagesPerRun per tick, so a large downtime is resumed by the next tick
 // from the sealed checkpoint instead of restarting.
 func (s *Service) recoverHistory(ctx context.Context, connection store.GmailConnection,
-	accessToken string, gate *sourceGate, job store.GmailSyncJob, reason string) error {
+	accessToken string, gate *sourceGate, job store.GmailSyncJob, reason string) (bool, error) {
 	if err := s.ensureOwnerWritable(ctx, connection.OwnerID); err != nil {
-		return err
+		return false, err
 	}
 	if !gate.eligible() {
-		return nil
+		return false, nil
 	}
 	now := s.Now()
 	resume, resuming := decodeRecoveryState(job.PageToken)
+	if resuming && (resume.start.IsZero() || resume.end.IsZero()) {
+		// A legacy token carries no sealed query bounds. Reusing its Gmail page token with a freshly
+		// computed window would send Gmail a token that belongs to a different query, so restart the
+		// scan from a new baseline instead (imports are idempotent).
+		resume, resuming = recoveryState{}, false
+	}
 	if !resuming {
 		// Capture the baseline BEFORE the scan so arrivals during the scan replay from it.
 		profile, err := s.Provider.Profile(withOwner(ctx, connection.OwnerID), accessToken)
 		if err != nil {
 			s.failJob(ctx, connection, job, err)
-			return err
+			return false, err
 		}
 		resume.baseline = profile.HistoryID
 	}
 	if resume.end.IsZero() {
 		resume.end = s.Now().Truncate(time.Second)
-		retentionStart := retention.NewWindow(resume.end).Start
-		resume.start = connection.LastSuccessAt
-		if resume.start.IsZero() {
-			resume.start = connection.LastAttemptAt
-		}
-		if resume.start.IsZero() || resume.start.Before(retentionStart) {
-			resume.start = retentionStart
-		}
-		if resume.start.After(resume.end) {
-			resume.start = resume.end
-		}
-		resume.start = resume.start.Truncate(time.Second)
+		resume.start = s.recoveryWindowStart(ctx, connection, resume.end)
 	}
 	scanMonths := monthsBetween(resume.start, resume.end)
 	startIndex := 0
@@ -358,7 +380,7 @@ func (s *Service) recoverHistory(ctx context.Context, connection store.GmailConn
 			})
 		if err != nil {
 			s.failJob(ctx, connection, job, err)
-			return err
+			return false, err
 		}
 		seen += progress.Seen
 		imported += progress.Imported
@@ -367,21 +389,65 @@ func (s *Service) recoverHistory(ctx context.Context, connection store.GmailConn
 		pagesDone += progress.PagesDone
 		if !progress.Done {
 			// Bounded run: the checkpoint holds this month and page; the next tick resumes it.
-			return nil
+			return false, nil
 		}
 		resuming = false
 	}
 	if err := s.Store.FinishGmailSyncJob(ctx, connection.OwnerID, job.ID, "COMPLETE", reason,
 		now); err != nil {
-		return err
+		return false, err
 	}
-	if err := s.Store.UpdateGmailSyncState(ctx, connection.OwnerID, "idle", resume.baseline, "", now,
-		now); err != nil {
-		return err
+	// The scan proved coverage through resume.end but the cursor has not been replayed yet. Mark the
+	// phase as delta and keep last_sync_at untouched: only a confirmed replay may look like a sync.
+	if err := s.Store.UpdateGmailSyncState(ctx, connection.OwnerID, "delta", resume.baseline, "",
+		time.Time{}, now); err != nil {
+		return false, err
 	}
 	// Replay from the baseline so notifications that arrived during the recovery scan are not lost.
 	connection.HistoryCursor = resume.baseline
 	return s.replayDeltaAfterRecovery(ctx, connection, accessToken, gate)
+}
+
+// recoveryWindowStart is the lower bound of a cursor-expiry rescan. It is the oldest trustworthy
+// coverage point, never the newest: a completed DELTA with no error (minus one second of overlap) is
+// the only proof that the mailbox was replayed through an instant, and connected_at is the safe
+// lower bound when no such DELTA exists. last_success_at is used only as an additional, older bound
+// next to a completed DELTA, because backfill months and source-gate closes also stamp it without
+// ever verifying the cursor. LastAttemptAt is deliberately absent: an attempt proves nothing about
+// coverage, and using it silently skipped every retained message older than the previous tick — a
+// narrow window that still reported success. The retention window clamps the result.
+func (s *Service) recoveryWindowStart(ctx context.Context, connection store.GmailConnection,
+	end time.Time) time.Time {
+	start := time.Time{}
+	if anchor, ok, err := s.Store.LastCompletedGmailDeltaAt(ctx, connection.OwnerID); ok {
+		// One second of overlap: a message that raced the final history page must be re-scanned
+		// (a duplicate) rather than skipped by a scan window that starts marginally too late.
+		start = anchor.Add(-time.Second)
+		if !connection.LastSuccessAt.IsZero() && connection.LastSuccessAt.Before(start) {
+			start = connection.LastSuccessAt
+		}
+	} else {
+		if err != nil {
+			s.Log.Warn("gmail_recovery_anchor_failed")
+		}
+		// No completed DELTA: last_success_at may come from a backfill month, a no-source close or
+		// an earlier mailbox, so it cannot narrow the scan. Fall back to the current mailbox's
+		// connected_at and rescan everything retained since then.
+		start = connection.ConnectedAt
+		if start.IsZero() {
+			start = connection.LastSuccessAt
+		}
+	}
+	retentionStart := retention.NewWindow(end).Start
+	if start.IsZero() || start.Before(retentionStart) {
+		start = retentionStart
+	}
+	if !start.Before(end) {
+		// A future/equal anchor would produce an empty query that still claims coverage. Scan the
+		// full retained window instead of reporting a sync over nothing.
+		start = retentionStart
+	}
+	return start.Truncate(time.Second)
 }
 
 // recoveryQuery filters one recovery month by absolute unix bounds. after:/before: are inclusive of
@@ -401,24 +467,24 @@ func monthsBetween(start, end time.Time) []string {
 }
 
 // replayDeltaAfterRecovery runs one bounded history replay from the recovered baseline. A second
-// expiry is not recovered recursively: the job is closed and the normal 15-minute delta cadence
-// retries later, while the month scans above keep every retained notification importable.
+// expiry is not recovered recursively: the replay job is closed, the connection keeps a visible
+// history_expired error instead of a fake success, and the normal 15-minute cadence retries later.
 func (s *Service) replayDeltaAfterRecovery(ctx context.Context, connection store.GmailConnection,
-	accessToken string, gate *sourceGate) error {
+	accessToken string, gate *sourceGate) (bool, error) {
 	if err := s.ensureOwnerWritable(ctx, connection.OwnerID); err != nil {
-		return err
+		return false, err
 	}
 	now := s.Now()
 	if connection.HistoryCursor == "" {
-		return nil
+		return false, nil
 	}
 	job, err := s.Store.EnsureGmailDeltaJob(ctx, connection.OwnerID, now.Add(-48*time.Hour), now, now)
 	if err != nil {
-		return err
+		return false, err
 	}
 	job, err = s.Store.StartGmailSyncJob(ctx, connection.OwnerID, job.ID, now)
 	if err != nil {
-		return err
+		return false, err
 	}
 	latest := connection.HistoryCursor
 	pageToken := job.PageToken
@@ -427,22 +493,23 @@ func (s *Service) replayDeltaAfterRecovery(ctx context.Context, connection store
 			connection.HistoryCursor, pageToken, s.Settings.PageSize)
 		if listErr != nil {
 			if IsHistoryExpired(listErr) {
-				// The provider still refuses the cursor; close the replay and let the next scheduled
-				// recovery rescan the retained months (idempotent) instead of looping now.
+				// The provider still refuses the cursor. Close the replay, but never advertise the
+				// connection as synced: no idle state, no success stamp, a visible error code.
 				if finishErr := s.Store.FinishGmailSyncJob(ctx, connection.OwnerID, job.ID,
 					"COMPLETE", "history_expired", now); finishErr != nil {
-					return finishErr
+					return false, finishErr
 				}
-				return nil
+				s.recordFailure(ctx, connection, listErr, "delta")
+				return false, nil
 			}
 			s.failJob(ctx, connection, job, listErr)
-			return listErr
+			return false, listErr
 		}
 		progress, err := s.importHistoryMessages(ctx, connection, accessToken, gate,
 			job, page.MessageIDs, false)
 		if err != nil {
 			s.failJob(ctx, connection, job, err)
-			return err
+			return false, err
 		}
 		job.Seen += progress.Seen
 		job.Imported += progress.Imported
@@ -454,15 +521,19 @@ func (s *Service) replayDeltaAfterRecovery(ctx context.Context, connection store
 		}
 		job.PagesDone++
 		if pageToken == "" {
-			return s.Store.CompleteGmailDelta(ctx, job, latest, connection.SyncRequestedAt, s.Now())
+			if err := s.Store.CompleteGmailDelta(ctx, job, latest, connection.SyncRequestedAt,
+				s.Now()); err != nil {
+				return false, err
+			}
+			return true, nil
 		}
 		checkpoint := recoveryReplayPrefix + pageToken
 		if err := s.Store.CheckpointGmailSyncJob(ctx, connection.OwnerID, job.ID, checkpoint,
 			job.Seen, job.Imported, job.Duplicates, job.Skipped, job.PagesDone, s.Now()); err != nil {
-			return err
+			return false, err
 		}
 	}
-	return nil
+	return false, nil
 }
 
 // failJob records a typed failure. A revoked grant becomes NEEDS_REAUTH (terminal until the owner
@@ -908,6 +979,18 @@ func (s *Service) buildCandidate(ctx context.Context, connection store.GmailConn
 	sourceRef := store.GmailSourceRef(connection.AccountEmailHash, messageID)
 	raw, err := s.Provider.GetMessage(ctx, accessToken, messageID)
 	if err != nil {
+		if IsMessageGone(err) {
+			// The message was listed but is no longer fetchable (deleted, or moved out of the
+			// mailbox view). Record an auditable skip with the source identity so the page, the job
+			// and the next tick keep moving instead of replaying this id forever.
+			return store.ImportCandidate{
+				Fingerprint:   s.Store.IngestFingerprint(sourceRef, "", "", 0, time.Unix(0, 0)),
+				SourceRef:     sourceRef,
+				Status:        "UNRESOLVED",
+				Reason:        ReasonMessageMissing,
+				ParserVersion: ImportJobTemplateVersion,
+			}, "", nil
+		}
 		return store.ImportCandidate{}, "", err
 	}
 	decoded, err := DecodeMessage(raw.Raw)
