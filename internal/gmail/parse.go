@@ -45,6 +45,8 @@ const (
 	ReasonStatusUnproven      = "status_unproven"
 	ReasonReferenceMissing    = "reference_missing"
 	ReasonFeeTotalMismatch    = "fee_total_mismatch"
+	// ReasonMessageMissing is a per-message skip: the id was listed but messages.get returned 404.
+	ReasonMessageMissing = "message_missing"
 )
 
 var (

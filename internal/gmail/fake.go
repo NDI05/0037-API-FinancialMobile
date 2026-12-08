@@ -65,7 +65,7 @@ func (f *FakeProvider) GetMessage(ctx context.Context, accessToken, id string) (
 	}
 	message, ok := f.RawByID[id]
 	if !ok {
-		return RawMessage{}, &APIError{Status: 404, Code: "not_found", Expired: true}
+		return RawMessage{}, &APIError{Status: 404, Code: "message_gone"}
 	}
 	return message, nil
 }
