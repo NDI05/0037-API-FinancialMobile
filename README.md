@@ -105,6 +105,7 @@ Push yang hanya berisi perubahan Markdown, `docs/**`, `README.md`, atau `AGENTS.
 ```text
 cmd/api                  bootstrap HTTP service
 cmd/pam-admin            CLI ops legacy; bukan API produk
+cmd/pam-privacy          audit read-only dan pembatalan satu request hapus (dry-run default)
 internal/config          environment dan pemeriksaan konfigurasi
 internal/auth            password, JWT, refresh, Google identity
 internal/store           database/sql, query, dan migrations

@@ -389,3 +389,18 @@ Merge/deploy/manual dispatch NOT RUN.
 | Persetujuan deploy | **BELUM ADA** | Persetujuan `273344b`/run `47632192275` tidak mencakup `84f0b3f` atau SHA merge `main` |
 
 Bukti lengkap: [`RELEASE_ROLLBACK_PAIR_2026-12-08.md`](../evidence/RELEASE_ROLLBACK_PAIR_2026-12-08.md).
+## Sprint 5 — Privacy: pembatalan request hapus — 8 Desember 2026 WIB
+
+Branch `work/sprint5-privacy-cancel`, basis `bafb011`. Merge/deploy/UAT **NOT RUN**.
+
+| Gate | Status | Bukti ringkas |
+| --- | --- | --- |
+| Audit read-only | **PASS (kode/tes)** | `pam-privacy audit` hanya SELECT; status owner, state/umur request, keberadaan koneksi/token Gmail (boolean), dan timestamp sync; tanpa email, token, atau owner id di output. |
+| Pembatalan bertarget | **PASS (kode/tes)** | Hanya satu baris `deletion_requests` dengan `id + owner_id + state='PENDING'` menjadi `CANCELLED`; `completed_at` tetap NULL; receipt dan agregat tidak berubah. |
+| Audit trail | **PASS (kode/tes)** | Satu baris `admin_audit` `deletion.request.cancel` dengan aktor, target, reason code, dan timestamp; ditulis dalam transaksi yang sama. |
+| Idempotensi | **PASS (kode/tes)** | Replay melaporkan `alreadyCancelled`, tidak menulis audit kedua, dan tidak mengubah timestamp. |
+| Isolasi data | **PASS (kode/tes)** | Transaksi, kategori, koneksi/token Gmail, dan owner lain tetap; guard Gmail kembali terbuka setelah cancel. |
+| Migrasi | **PASS (kode/tes)** | Fresh/upgrade berakhir di 36 migrasi; baris lama disalin apa adanya. |
+| UAT execution | **NOT RUN / AWAITING OWNER APPROVAL** | Perlu deploy migrasi `036` dan satu command `--apply`; sweep tetap OFF. |
+
+Bukti: [`PRIVACY_CANCEL_2026-12-08.md`](../evidence/PRIVACY_CANCEL_2026-12-08.md).

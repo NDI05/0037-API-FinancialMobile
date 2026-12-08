@@ -276,3 +276,26 @@ Hal-hal berikut **tidak** ditutup oleh sweep dan harus disebut apa adanya bila p
 - **`--once` memproses semua request `PENDING` sekaligus.** Tidak ada filter per owner, sehingga satu
   eksekusi dapat menghapus beberapa akun lama. Karena itu preflight agregat dan otorisasi tertulis
   wajib sebelum aktivasi pertama.
+
+## 12. Pembatalan request (owner berubah pikiran)
+
+Sejak migrasi `036`, request dapat berakhir `CANCELLED` bila pemilik memutuskan mempertahankan
+akun. Ini **bukan** sweep: tidak ada baris finansial, kategori, koneksi/token Gmail, atau owner
+lain yang disentuh. Hanya satu baris `deletion_requests` (`PENDING → CANCELLED`) dan satu baris
+`admin_audit` yang berubah, dalam satu transaksi.
+
+Operasi memakai command terpisah, bukan `pam-sweep`, dan default-nya dry-run:
+
+```bash
+pam-privacy audit --owner "$OWNER_ID" --request "$REQUEST_ID"
+pam-privacy cancel --owner "$OWNER_ID" --request "$REQUEST_ID" \
+  --actor "$ACTOR_OWNER_ID" --reason owner-requested --dry-run
+# --apply hanya setelah otorisasi pemilik
+```
+
+Command memakai `store.OpenExisting` (tidak memigrasikan database). Request `CANCELLED` terminal:
+bila pemilik ingin menghapus lagi, ajukan request baru dari aplikasi; jangan mengubah state lewat
+SQL. Sesi lama tetap revoked, jadi pemilik perlu login ulang. Guard Gmail kembali terbuka karena
+tidak ada `PENDING`, tetapi riwayat Gmail yang `history_expired` tetap perlu pemulihan terpisah.
+Prosedur, dampak, dan bukti ada di
+[`PRIVACY_CANCEL_2026-12-08.md`](../reports/evidence/PRIVACY_CANCEL_2026-12-08.md).

@@ -146,8 +146,8 @@ func TestUpgradeFrom034PreservesLegacyBackfillAndAddsBankScope(t *testing.T) {
 	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations`).Scan(&migrations); err != nil {
 		t.Fatal(err)
 	}
-	if migrations != 35 {
-		t.Fatalf("upgraded migrations = %d, want 35", migrations)
+	if migrations != 36 {
+		t.Fatalf("upgraded migrations = %d, want 36", migrations)
 	}
 	var legacyBank sql.NullString
 	if err := db.QueryRowContext(ctx, `SELECT bank_id FROM gmail_sync_jobs
@@ -197,8 +197,8 @@ func TestUpgradeFrom034PreservesLegacyBackfillAndAddsBankScope(t *testing.T) {
 	if err := reopened.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations`).Scan(&after); err != nil {
 		t.Fatal(err)
 	}
-	if after != 35 {
-		t.Fatalf("second boot migrations = %d, want 35", after)
+	if after != 36 {
+		t.Fatalf("second boot migrations = %d, want 36", after)
 	}
 }
 
