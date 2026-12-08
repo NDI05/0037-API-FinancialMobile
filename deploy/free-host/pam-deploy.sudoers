@@ -1,0 +1,36 @@
+# Finance Mobile deploy-account grants for the UAT host.
+#
+# TEMPLATE ONLY. This is not installed automatically and it must not be copied
+# over /etc/sudoers. The owner/operator installs it once on the host:
+#
+#   sed 's/@DEPLOY_USER@/the-ssh-account/g' deploy/free-host/pam-deploy.sudoers \
+#     | sudo tee /etc/sudoers.d/pam-deploy >/dev/null
+#   sudo chmod 0440 /etc/sudoers.d/pam-deploy
+#   sudo visudo -c
+#
+# The SSH deploy account (@DEPLOY_USER@) is NOT necessarily the `pam` service
+# user: deploy/free-host/bootstrap.sh creates `pam` with a nologin shell.
+# Confirm the account used by the DEPLOY_USER secret before installing.
+#
+# These five commands are exactly what scripts/deploy/release-pair.sh invokes
+# through `sudo -n`. It needs nothing else: staging, backups, checksum
+# verification, quarantine bookkeeping and cleanup all happen inside
+# /opt/pam-api/releases, which is owned by the deploy account. Readiness uses
+# an unprivileged curl.
+#
+# One-time preparation by the owner, before the first release-pair deploy:
+#   sudo install -d -o @DEPLOY_USER@ -g @DEPLOY_USER@ -m 0755 /opt/pam-api/releases
+#
+# Security note: the two wildcard sources are inside the deploy-owned releases
+# directory; the destinations are fixed. This grant is therefore equivalent to
+# allowing the deploy account to replace the two service binaries, which is the
+# operation being approved. It does not grant root shell or arbitrary writes.
+
+Defaults:@DEPLOY_USER@ !requiretty
+
+@DEPLOY_USER@ ALL=(root) NOPASSWD: \
+    /usr/bin/mv -f /opt/pam-api/releases/* /opt/pam-api/pam-api, \
+    /usr/bin/mv -f /opt/pam-api/releases/* /opt/pam-api/pam-sweep, \
+    /usr/bin/mv -f /opt/pam-api/pam-api /opt/pam-api/releases/pam-api.quarantine, \
+    /usr/bin/mv -f /opt/pam-api/pam-sweep /opt/pam-api/releases/pam-sweep.quarantine, \
+    /usr/bin/systemctl restart pam-api

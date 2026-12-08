@@ -1,11 +1,23 @@
 name: deploy-host
 
-# Deploy otomatis ke VM Azure (host UAT) ketika perubahan aplikasi di main lulus test.
-# Rahasia yang dibutuhkan di repo:
-#   DEPLOY_HOST      IP/domain VM (tanpa https)
-#   DEPLOY_USER      user SSH (pam)
-#   DEPLOY_PORT      port SSH (22)
-#   DEPLOY_SSH_KEY   private key ed25519 khusus CI (isi file, bukan path)
+# Deploy the Finance Mobile release PAIR (pam-api + pam-sweep) to the UAT VM.
+# Both binaries are built from the same commit, checksummed, verified after
+# upload, and installed/rolled back together by scripts/deploy/release-pair.sh.
+#
+# A push to main that changes application or deploy scripts runs this workflow.
+# A manual dispatch is available for an explicitly approved candidate SHA.
+# The candidate must be approved separately; an earlier approval does not carry
+# over to a new commit.
+#
+# Secrets required in the repo:
+#   DEPLOY_HOST      VM IP/domain (without https)
+#   DEPLOY_USER      SSH deploy account
+#   DEPLOY_PORT      SSH port (22)
+#   DEPLOY_SSH_KEY   CI-only ed25519 private key (file contents, not a path)
+#
+# Host prerequisite (one time, owner-run): /opt/pam-api/releases exists and is
+# owned by DEPLOY_USER, and the sudo grants in deploy/free-host/pam-deploy.sudoers
+# are installed. See docs/operations/FREE_HOST_DEPLOYMENT.md.
 on:
   push:
     branches: [main]
@@ -18,6 +30,9 @@ on:
       - '.github/workflows/deploy-host.yml'
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 concurrency:
   group: deploy-host
   cancel-in-progress: false
@@ -25,7 +40,7 @@ concurrency:
 jobs:
   deploy:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
 
@@ -33,23 +48,76 @@ jobs:
         with:
           go-version: '1.27.4'
 
-      - name: Test dan build binary Linux
+      - name: Build and checksum the release pair
         run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/release"
+          rm -rf "$out"
+          mkdir -p "$out"
+
           go vet ./...
           go test ./... -count=1
-          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags='-s -w' -o /tmp/pam-api ./cmd/api
-          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags='-s -w' -o /tmp/pam-sweep ./cmd/sweep
-          ls -l /tmp/pam-api /tmp/pam-sweep
+
+          # Build outside the checkout so VCS stamping stays clean.
+          for cmd in api sweep; do
+            CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build \
+              -trimpath -buildvcs=true -ldflags='-s -w' \
+              -o "$out/pam-$cmd" "./cmd/$cmd"
+          done
+          ls -l "$out/pam-api" "$out/pam-sweep"
+
           for bin in pam-api pam-sweep; do
-            build_info="$(go version -m /tmp/$bin)"
+            build_info="$(go version -m "$out/$bin")"
             revision="$(awk '$2 ~ /^vcs.revision=/ {sub(/^vcs.revision=/, "", $2); print $2}' <<< "$build_info")"
             modified="$(awk '$2 ~ /^vcs.modified=/ {sub(/^vcs.modified=/, "", $2); print $2}' <<< "$build_info")"
             test "$revision" = "$GITHUB_SHA"
             test "$modified" = false
-            printf '%s_revision=%s %s_modified=%s\n' "$bin" "$revision" "$bin" "$modified"
+            printf 'release_%s_revision=%s release_%s_modified=%s\n' "$bin" "$revision" "$bin" "$modified"
           done
-          printf 'build_sha256_api=%s\n' "$(sha256sum /tmp/pam-api | cut -d ' ' -f 1)"
-          printf 'build_sha256_sweep=%s\n' "$(sha256sum /tmp/pam-sweep | cut -d ' ' -f 1)"
+
+          (cd "$out" && sha256sum pam-api pam-sweep > pam-release.sha256)
+          cp "$out/pam-release.sha256" "$RUNNER_TEMP/local-build.sha256"
+          cat "$out/pam-release.sha256"
+
+      - name: Upload release pair artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: pam-release-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/release/
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Download the uploaded artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: pam-release-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/verified
+
+      - name: Verify uploaded artifact before touching the host
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/verified"
+          sha256sum -c pam-release.sha256
+          # The manifest that travelled with the binaries must byte-match the
+          # manifest of the local build. Comparing to a runner-temp copy keeps
+          # the reference outside the uploaded artifact.
+          cmp pam-release.sha256 "$RUNNER_TEMP/local-build.sha256"
+          api_sha="$(awk '$2 == "pam-api" {print $1}' pam-release.sha256)"
+          sweep_sha="$(awk '$2 == "pam-sweep" {print $1}' pam-release.sha256)"
+          test -n "$api_sha"
+          test -n "$sweep_sha"
+          test "$(sha256sum pam-api | cut -d ' ' -f 1)" = "$api_sha"
+          test "$(sha256sum pam-sweep | cut -d ' ' -f 1)" = "$sweep_sha"
+          printf 'verified_artifact_api_sha256=%s\n' "$api_sha"
+          printf 'verified_artifact_sweep_sha256=%s\n' "$sweep_sha"
+          {
+            echo "### Release pair artifact"
+            echo ""
+            echo "| Binary | SHA-256 |"
+            echo "| --- | --- |"
+            echo "| pam-api | \`$api_sha\` |"
+            echo "| pam-sweep | \`$sweep_sha\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Siapkan SSH
         env:
@@ -66,63 +134,47 @@ jobs:
           ssh-keyscan -p "${DEPLOY_PORT:-22}" -H "$DEPLOY_HOST" >> ~/.ssh/known_hosts
           ssh -i ~/.ssh/deploy_key -p "${DEPLOY_PORT:-22}" -o BatchMode=yes "$DEPLOY_USER@$DEPLOY_HOST" 'echo ssh_ok'
 
-      - name: Upload binary
+      - name: Deploy the verified pair with paired rollback
         env:
           DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
           DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
           DEPLOY_PORT: ${{ secrets.DEPLOY_PORT }}
         run: |
           set -euo pipefail
-          scp -i ~/.ssh/deploy_key -P "${DEPLOY_PORT:-22}" -o BatchMode=yes \
-            /tmp/pam-api "$DEPLOY_USER@$DEPLOY_HOST:/tmp/pam-api.new"
-          scp -i ~/.ssh/deploy_key -P "${DEPLOY_PORT:-22}" -o BatchMode=yes \
-            /tmp/pam-sweep "$DEPLOY_USER@$DEPLOY_HOST:/tmp/pam-sweep.new"
+          release_id="${GITHUB_SHA}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          stage="/tmp/pam-release-${release_id}"
+          manifest="$RUNNER_TEMP/verified/pam-release.sha256"
+          api_sha="$(awk '$2 == "pam-api" {print $1}' "$manifest")"
+          sweep_sha="$(awk '$2 == "pam-sweep" {print $1}' "$manifest")"
+          test -n "$api_sha"
+          test -n "$sweep_sha"
 
-      - name: Pasang dan restart dengan rollback
-        env:
-          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
-          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
-          DEPLOY_PORT: ${{ secrets.DEPLOY_PORT }}
-        run: |
-          set -euo pipefail
-          ssh -i ~/.ssh/deploy_key -p "${DEPLOY_PORT:-22}" -o BatchMode=yes "$DEPLOY_USER@$DEPLOY_HOST" 'bash -s' <<'REMOTE'
-          set -euo pipefail
-          if [ -f /opt/pam-api/pam-api ]; then
-            sudo -n cp -p /opt/pam-api/pam-api /opt/pam-api/pam-api.prev
-          fi
-          if [ -f /opt/pam-api/pam-sweep ]; then
-            sudo -n cp -p /opt/pam-api/pam-sweep /opt/pam-api/pam-sweep.prev
-          fi
-          sudo -n install -m 0755 /tmp/pam-api.new /opt/pam-api/pam-api
-          sudo -n install -m 0755 /tmp/pam-sweep.new /opt/pam-api/pam-sweep
-          sudo -n systemctl restart pam-api
-          ok=0
-          for i in $(seq 1 20); do
-            sleep 1
-            if curl -fsS http://127.0.0.1:8080/readyz >/dev/null 2>&1; then ok=1; break; fi
-          done
-          if [ "$ok" -ne 1 ]; then
-            if [ -f /opt/pam-api/pam-api.prev ]; then
-              sudo -n install -m 0755 /opt/pam-api/pam-api.prev /opt/pam-api/pam-api
-              sudo -n systemctl restart pam-api
-            fi
-            if [ -f /opt/pam-api/pam-sweep.prev ]; then
-              sudo -n install -m 0755 /opt/pam-api/pam-sweep.prev /opt/pam-api/pam-sweep
-            fi
-            echo "deploy_failed_health" >&2
-            exit 1
-          fi
-          staged_sha="$(sha256sum /tmp/pam-api.new | cut -d ' ' -f 1)"
-          installed_sha="$(sha256sum /opt/pam-api/pam-api | cut -d ' ' -f 1)"
-          test "$staged_sha" = "$installed_sha"
-          staged_sweep_sha="$(sha256sum /tmp/pam-sweep.new | cut -d ' ' -f 1)"
-          installed_sweep_sha="$(sha256sum /opt/pam-api/pam-sweep | cut -d ' ' -f 1)"
-          test "$staged_sweep_sha" = "$installed_sweep_sha"
-          printf 'installed_sha256=%s\n' "$installed_sha"
-          printf 'installed_sweep_sha256=%s\n' "$installed_sweep_sha"
-          rm -f /tmp/pam-api.new /tmp/pam-sweep.new
-          echo "deployed_ok"
-          REMOTE
+          cleanup() {
+            ssh -i ~/.ssh/deploy_key -p "${DEPLOY_PORT:-22}" -o BatchMode=yes \
+              "$DEPLOY_USER@$DEPLOY_HOST" "rm -rf '$stage'" >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+
+          ssh -i ~/.ssh/deploy_key -p "${DEPLOY_PORT:-22}" -o BatchMode=yes \
+            "$DEPLOY_USER@$DEPLOY_HOST" "mkdir -p '$stage'"
+          scp -i ~/.ssh/deploy_key -P "${DEPLOY_PORT:-22}" -o BatchMode=yes \
+            "$RUNNER_TEMP/verified/pam-api" \
+            "$RUNNER_TEMP/verified/pam-sweep" \
+            "$RUNNER_TEMP/verified/pam-release.sha256" \
+            "$DEPLOY_USER@$DEPLOY_HOST:$stage/"
+
+          # Verify the bytes that actually landed on the host against the
+          # local build before release-pair.sh may replace an active binary.
+          ssh -i ~/.ssh/deploy_key -p "${DEPLOY_PORT:-22}" -o BatchMode=yes \
+            "$DEPLOY_USER@$DEPLOY_HOST" \
+            "cd '$stage' && printf '%s  pam-api\n%s  pam-sweep\n' '$api_sha' '$sweep_sha' | sha256sum -c -"
+
+          # release-pair.sh re-verifies the staged checksums on the host, swaps
+          # both binaries, restarts once, and rolls BOTH back on any failure.
+          ssh -i ~/.ssh/deploy_key -p "${DEPLOY_PORT:-22}" -o BatchMode=yes \
+            "$DEPLOY_USER@$DEPLOY_HOST" \
+            "RELEASE_ID='$release_id' API_SHA256='$api_sha' SWEEP_SHA256='$sweep_sha' STAGED_API='$stage/pam-api' STAGED_SWEEP='$stage/pam-sweep' PAM_APP_DIR='/opt/pam-api' PAM_SERVICE='pam-api' READY_URL='http://127.0.0.1:8080/readyz' bash -s" \
+            < scripts/deploy/release-pair.sh
 
       - name: Verifikasi host publik
         run: |

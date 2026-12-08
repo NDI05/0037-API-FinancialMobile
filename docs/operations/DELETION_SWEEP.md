@@ -53,6 +53,13 @@ Binary dibangun dari repo:
 sudo install -m 0755 bin/pam-sweep /opt/pam-api/pam-sweep
 ```
 
+Di host UAT, `pam-sweep` **tidak dipasang terpisah**. Workflow deploy memasang
+`pam-api` dan `pam-sweep` sebagai satu pasangan dari commit yang sama, dengan
+checksum dan rollback bersama; lihat
+[`FREE_HOST_DEPLOYMENT.md`](FREE_HOST_DEPLOYMENT.md) §4. Perintah `install`
+di atas hanya untuk host lokal/uji yang tidak memakai workflow tersebut, dan
+binary-nya harus berasal dari commit yang sama dengan API yang berjalan.
+
 Perintah selalu memakai environment database yang sama dengan API (`DATABASE_URL`,
 `DATABASE_AUTH_TOKEN`, `DATA_ENCRYPTION_KEY`, `DATA_KEY_VERSION`). Muat file environment yang
 dipakai service, lalu:
