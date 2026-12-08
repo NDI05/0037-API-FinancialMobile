@@ -375,19 +375,19 @@ Residual yang dicatat: email di `admin_invitations`, pseudonim di `login_attempt
 
 ## Sprint 5 — Gmail recovery — 8 Desember 2026 WIB
 
-Branch `work/sprint5-gmail-recovery`, basis `bafb011`, commit `c0d0e21`; remote ref terverifikasi.
-Merge/deploy NOT RUN.
+Branch `work/sprint5-gmail-recovery`, basis `bafb011`, commit `c0d0e21` dan `f4cdf60`; remote ref
+terverifikasi. Merge/deploy NOT RUN.
 
 | Gate | Status | Bukti ringkas |
 | --- | --- | --- |
 | Tipifikasi 404 | **PASS** | `history.list` 404 menjadi `history_expired`; `messages.get` 404 menjadi `message_gone`; `users.stop` 404 berarti tidak ada watch. Satu pesan terhapus tidak lagi memicu pemindaian history. |
 | Pesan terhapus | **PASS** | `TestRecoverySkipsDeletedMessageInsteadOfLooping`: dua pesan sehat diimpor, satu skip `message_missing`, tidak ada job terbuka, tick berikutnya tidak mengulang skip atau menggandakan baris. |
-| Status jujur | **PASS** | `TestRecoveryStatusStaysFailedWhenReplayCursorExpires`: replay gagal tetap `history_expired`, bukan `idle`, `last_success_at` tidak maju, dan baris hasil pemindaian dipertahankan. |
-| Anchor pemulihan | **PASS** | `TestRecoveryStartIgnoresNoopSuccessStamp` dan `TestRecoveryWindowClampedToRetentionAndActiveBankFilter`: anchor memakai penyelesaian DELTA bersih minus satu detik, bukan `last_attempt_at`, dan dijepit retensi serta bank aktif. |
-| Resume dan replay | **PASS** | Restart di tengah pemindaian melanjutkan checkpoint tanpa duplikat; replay dari baseline hanya menghasilkan duplikat dan tetap mengimpor pesan yang tiba selama pemindaian. |
-| Notifikasi | **PASS** | Recovery/replay senyap; DELTA berikutnya menautkan tepat satu event per transaksi baru. |
-| Verifikasi | **PASS** | `gofmt` bersih, `go vet ./...`, `go test ./... -count=1`, dan `go test ./internal/gmail ./internal/store ./internal/push -race -count=1` PASS di `c0d0e21`. |
-| Kompatibilitas `036` | **PASS** | Merge uji dengan `origin/work/sprint5-integration` `10fca93` di worktree terpisah: tidak ada konflik kode; konflik hanya pada `PROGRESS.md`/`SPRINTS.md` additive. `go vet`, `go test ./...`, dan race subset PASS dengan 36 migrasi; tidak ada migrasi `037`. |
+| Status jujur | **PASS** | `TestRecoveryStatusStaysFailedWhenReplayCursorExpires`: replay gagal tetap `history_expired`, bukan `idle`, `last_success_at` tidak maju, dan baris hasil pemindaian dipertahankan. `TestNoEligibleSourceCloseDoesNotStampSyncSuccess`: penutupan tanpa sumber tidak menstempel `last_sync_at`/`last_success_at`. |
+| Anchor pemulihan | **PASS** | `TestRecoveryStartIgnoresNoopSuccessStamp`, `TestRecoveryStartFallsBackToConnectedAtWhenSuccessStampIsPoisoned`, dan `TestRecoveryWindowClampedToRetentionAndActiveBankFilter`: anchor memakai penyelesaian DELTA bersih minus satu detik, bukan `last_attempt_at`; tanpa DELTA bersih anchor memakai `connected_at`, bukan stempel sukses yang tidak memverifikasi kursor; hasilnya dijepit retensi dan bank aktif. |
+| Resume dan replay | **PASS** | Restart di tengah pemindaian melanjutkan checkpoint tanpa duplikat; replay dari baseline hanya menghasilkan duplikat dan tetap mengimpor pesan yang tiba selama pemindaian. `TestSecondRecoveryScanImportsNothingAndDoesNotDuplicate`: pemindaian kedua mengimpor 0 dan mencatat duplikat, delta bersih berikutnya 0/0. |
+| Notifikasi | **PASS** | Recovery/replay senyap; DELTA berikutnya menautkan tepat satu event per transaksi baru. `TestRecoveryNotificationSilentAndDeltaEmitsOneEventPerTransaction`: id yang diputar ulang provider tidak menambah event/delivery/membership. |
+| Verifikasi | **PASS** | `gofmt` bersih, `go vet ./...`, `go test ./... -count=1`, dan `go test ./internal/gmail ./internal/store ./internal/push -race -count=1` PASS di `f4cdf60`. |
+| Kompatibilitas `036` | **PASS** | Merge uji dengan `origin/work/sprint5-integration` `ad24b11` di worktree terpisah: tidak ada konflik kode; konflik hanya pada `PROGRESS.md`/`SPRINTS.md` additive. `go vet`, `go test ./...` (termasuk `cmd/pam-privacy` dan 36 migrasi), dan race subset PASS; tidak ada migrasi `037`. |
 | Live recovery | **BLOCKED** | Permintaan penghapusan masih `PENDING`, tindakan data UAT belum disetujui, dan akses host belum tersedia. Kandidat read-only jendela `[2026-12-05, 2026-12-09)`: Mandiri 10 pada halaman (`has_more=true`, bukan total) dan Jago 4; kelayakan impor belum dibuktikan. |
 
 Bukti: [`GMAIL_RECOVERY_2026-12-08.md`](../evidence/GMAIL_RECOVERY_2026-12-08.md).
