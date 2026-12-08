@@ -375,7 +375,8 @@ Residual yang dicatat: email di `admin_invitations`, pseudonim di `login_attempt
 
 ### Pasangan rilis API + sweep — 8 Desember 2026 WIB
 
-Branch `work/sprint5-integration`, kandidat `84f0b3f`; remote ref diverifikasi setelah push.
+Branch `work/sprint5-integration`, kandidat awal `84f0b3f`, kandidat final terintegrasi `33962f9`
+(setelah merge privacy dan Gmail); remote ref diverifikasi setelah push.
 Merge/deploy/manual dispatch NOT RUN.
 
 | Gate | Status | Bukti ringkas |

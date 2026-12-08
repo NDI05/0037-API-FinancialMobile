@@ -159,7 +159,21 @@ go test ./... -count=1
 bash scripts/deploy/test-release-pair.sh # 10 kasus, 57 assertion
 ```
 
-## Kandidat integrasi kode `10fca93` — 8 Desember 2026
+## Kandidat final terintegrasi `33962f9` — 8 Desember 2026
+
+Setelah lane Gmail digabung, kode kandidat final adalah `33962f9` (release pair + privacy `036` +
+Gmail recovery). Build Linux/amd64 dari tree bersih pada SHA tersebut:
+
+| Binary | SHA-256 | VCS |
+| --- | --- | --- |
+| `pam-api` | `d3944014…985408` | `vcs.revision=33962f9…b83d8`, `modified=false` |
+| `pam-sweep` | `9d258b36…b16879` | sama |
+| `pam-privacy` | `7e1b130d…3a6ce0` | sama; binary operator satu kali |
+
+`go vet ./...`, `go build ./...`, dan `go test ./... -count=1` PASS; harness rollback 10 kasus/57
+assertion PASS. Deploy dari `main` tetap menghasilkan checksum baru yang wajib diverifikasi workflow.
+
+## Kandidat integrasi antara `10fca93` — 8 Desember 2026
 
 Setelah lane privacy digabung, kandidat deploy kode menjadi `10fca93` (release pair + migrasi `036`
 + `pam-privacy`). Branch tip `501171c` hanya menambah dokumen ini; checksum runtime mengikuti SHA
