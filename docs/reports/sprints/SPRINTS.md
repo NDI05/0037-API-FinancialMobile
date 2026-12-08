@@ -372,3 +372,20 @@ Residual yang dicatat: email di `admin_invitations`, pseudonim di `login_attempt
 `admin_audit`, grant OAuth/watch Google di sisi provider, dan concurrency libSQL remote. Rincian di
 [`DELETION_SWEEP.md`](../../operations/DELETION_SWEEP.md) §11 dan
 [`R08_DELETION_MATRIX_2026-12-06.md`](../evidence/R08_DELETION_MATRIX_2026-12-06.md).
+
+### Pasangan rilis API + sweep — 8 Desember 2026 WIB
+
+Branch `work/sprint5-integration`, kandidat `84f0b3f`; remote ref diverifikasi setelah push.
+Merge/deploy/manual dispatch NOT RUN.
+
+| Gate | Status | Bukti ringkas |
+| --- | --- | --- |
+| Build satu SHA | **PASS lokal** | Kedua binary `vcs.revision=84f0b3f…f894`, `vcs.modified=false`; SHA-256 dicatat di laporan bukti |
+| Artifact upload | **PASS (kode)** | `upload-artifact` → `download-artifact` → `sha256sum -c` + `cmp` manifest build lokal sebelum host disentuh |
+| Staging + swap | **PASS (kode + harness)** | Release dir per-run, backup di run yang sama, `mv -f` atomik-ish, checksum pasca-instal |
+| Rollback kedua binary | **PASS (harness)** | 10 kasus, 57 assertion: sukses, first install, gagal api/sweep/restart/readiness/checksum, preflight mismatch, first-install rollback, rollback gagal |
+| `.prev` lama | **PASS (harness)** | Hanya dilaporkan `legacy_prev_present`; backup selalu dibuat di run tersebut dan dihapus setelah sukses |
+| Grant sudo host | **BLOCKED** | Template `deploy/free-host/pam-deploy.sudoers` ada; isi sudoers host dan akun `DEPLOY_USER` belum terverifikasi |
+| Persetujuan deploy | **BELUM ADA** | Persetujuan `273344b`/run `47632192275` tidak mencakup `84f0b3f` atau SHA merge `main` |
+
+Bukti lengkap: [`RELEASE_ROLLBACK_PAIR_2026-12-08.md`](../evidence/RELEASE_ROLLBACK_PAIR_2026-12-08.md).
