@@ -796,3 +796,53 @@ func TestRecoveryNotificationSilentAndDeltaEmitsOneEventPerTransaction(t *testin
 		t.Fatalf("transactions = %d, want 4", got)
 	}
 }
+
+// A message that arrives after the scan's upper bound is not part of the scan, so the replay from
+// the captured baseline must import it exactly once with zero duplicates.
+func TestRecoveryReplayImportsArrivalWithZeroDuplicates(t *testing.T) {
+	ctx := context.Background()
+	f := recoveryFixture(t)
+	calls := 0
+	f.Provider.OnHistory = func(context.Context, string, string) (HistoryPage, error) {
+		calls++
+		if calls == 1 {
+			return HistoryPage{}, expiredHistory()
+		}
+		if calls == 2 {
+			return HistoryPage{MessageIDs: []string{"late-1"}, LatestHistoryID: "900"}, nil
+		}
+		return HistoryPage{LatestHistoryID: "900"}, nil
+	}
+	f.Provider.OnList = func(context.Context, string, string) (MessageList, error) {
+		return MessageList{}, nil
+	}
+	f.Provider.RawByID = map[string]RawMessage{
+		"late-1": {ID: "late-1", Raw: rawEmail("Pembayaran Berhasil!",
+			livinBodyFor("23 Nov 2026 10:00:00"))},
+	}
+	if err := f.Service.runDelta(ctx, f.connection(t), "access-1"); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.transactionCount(t); got != 1 {
+		t.Fatalf("replay imported %d rows, want 1", got)
+	}
+	var imported, duplicates int
+	if err := f.Store.DB.QueryRow(`SELECT imported_count, duplicate_count FROM gmail_sync_jobs
+		WHERE owner_id = ? AND kind = 'DELTA' AND state = 'COMPLETE'
+		  AND COALESCE(last_error_code, '') = ''
+		ORDER BY rowid DESC LIMIT 1`, f.Owner).Scan(&imported, &duplicates); err != nil {
+		t.Fatal(err)
+	}
+	if imported != 1 || duplicates != 0 {
+		t.Fatalf("replay imported=%d duplicates=%d, want 1/0", imported, duplicates)
+	}
+	if cursor := f.connection(t).HistoryCursor; cursor != "900" {
+		t.Fatalf("cursor = %q, want 900", cursor)
+	}
+	if err := f.Service.runDelta(ctx, f.connection(t), "access-1"); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.transactionCount(t); got != 1 {
+		t.Fatalf("second tick duplicated the replay arrival: %d", got)
+	}
+}
