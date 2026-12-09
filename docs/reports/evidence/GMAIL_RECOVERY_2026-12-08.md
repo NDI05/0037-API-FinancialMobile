@@ -249,16 +249,17 @@ dan `migration036Applied=true`.
 
 | Item | Hasil terukur |
 | --- | --- |
-| Koneksi primer | `state=ACTIVE`, `sync_state=idle`, cursor dan refresh token ada, `last_success_at=2026-12-09T11:05:54Z` (18.05.54 WIB), tanpa `last_error_code` |
+| Koneksi primer | `state=ACTIVE`, `sync_state=idle`, cursor dan refresh token ada, `last_success_at=2026-12-09T13:43:55Z` (20.43.55 WIB), tanpa `last_error_code` |
+| Koneksi kedua | `state=ACTIVE`, `sync_state=error` (`needs_reauth`), `last_success_at=2026-12-03T12:47:53Z`; sisa akun uji, bukan kegagalan akun utama |
 | Job recovery panjang | `DELTA`, periode 2–4 Des, `attempts=2579`, `pages_done=6`, `seen=261`, `imported=17`, `duplicate=0`, `skipped=244`, selesai `08:49:33Z` (15.49.33 WIB) |
 | Backfill 13 bulan | 13 job `COMPLETE` (Des 2025–Des 2026), `seen=69`, `imported=43`, `duplicate=0`, `skipped=26`, `08:50:53Z–09:02:55Z` (15.50–16.02 WIB) |
 | Transaksi 4 Des | 7 baris: Jago 2, Mandiri 5 |
-| Transaksi 5–9 Des | 16 baris: 5 Des 3, 6 Des 3, 7 Des 2, 8 Des 6, 9 Des 2 — cocok dengan 16 yang terlihat di Xiaomi |
-| Total setelah 4 Des | 23 baris, seluruhnya `EMAIL`; tidak ada baris `MANUAL` baru |
+| Transaksi 5–9 Des | 19 baris: 5 Des 3, 6 Des 3, 7 Des 2, 8 Des 6, 9 Des 5 — 16 adalah snapshot 15.57 WIB; tiga email bank alami berikutnya menambah 3 baris |
+| Total setelah 4 Des | 26 baris (7 + 19), seluruhnya `EMAIL`; tidak ada baris `MANUAL` baru |
 | Duplikat fingerprint | 0 grup; empat kelompok arah+nominal sama (lima pasangan berurutan, termasuk pasangan 6–7 Des berjarak 17,3 jam) seluruhnya memiliki fingerprint dan `source_ref_hash` berbeda, sehingga bukan replay |
 | Job terbuka | 0 |
 | Cursor | `history_cursor` ada; tick DELTA tiap ~15 menit `COMPLETE` dengan `seen=0/1`, tanpa error |
-| Skip | `unverified_sender=186`, `message_missing=42`, `unsupported_method=22`, `unsupported_template=13`, `status_unproven=8`, `bank_not_selected=1` |
+| Skip | Snapshot 9 Des 19.00 WIB: `unverified_sender=188`, `message_missing=42`, `unsupported_method=22`, `unsupported_template=13`, `status_unproven=8`, `bank_not_selected=1`; angka `unverified_sender` bergerak karena email baru masuk ke jendela audit |
 
 Kandidat per bank per hari (audit pengirim/subjek, bukan angka impor): Mandiri 6/3/3/4/10+`has_more`/2
 dan Jago 3/0/1/0/3/1 untuk 4–9 Des. Angka baseline 13 Mandiri + 1 Jago tidak tereproduksi karena
@@ -275,18 +276,21 @@ untuk mailbox ini.
 
 | Item | Hasil |
 | --- | --- |
-| Event notifikasi | 23 transaksi pasca-4 Des memiliki tepat satu keanggotaan event; total 10 event `origin=DELTA`, `state=SENT` (4 pada 4 Des, 6 pada 9 Des `08:46:15Z–08:49:33Z`), `tx_count` 1/2/3/4 |
-| Delivery | 10 delivery `SENT` total; 6 di antaranya pada 9 Des `08:46:22Z–08:49:52Z`, `attempts=1` |
+| Event notifikasi | 26 transaksi pasca-4 Des memiliki tepat satu keanggotaan event; total 13 event `origin=DELTA`, `state=SENT` (4 pada 4 Des, 6 pada 9 Des `08:46:15Z–08:49:33Z` dari backlog recovery, 3 event alami `12:25:57Z`/`12:40:59Z`/`13:43:55Z`), `tx_count` 1–4 |
+| Delivery | 13 delivery `SENT` (masing-masing event tepat satu `SENT`) dan 9 delivery `CANCELLED` untuk device yang sudah dicabut; seluruh `SENT` `attempts=1` |
 | Preferensi/device | preferensi owner `enabled=1`; 2 device aktif, 1 device revoked |
-| Perangkat Xiaomi | watermark **perencana notifikasi lokal** memuat 23 ID transaksi pasca-4 Des dan 17 ID transaksi anggota event; prefs berubah 15.49 WIB; izin dan channel aktif |
+| Perangkat Xiaomi | watermark **perencana notifikasi lokal** memuat 37 entri union pada snapshot 19.01 WIB; izin dan channel aktif |
 
-Batas yang harus dibaca hati-hati: enam event di atas berasal dari backlog yang diproses job DELTA
-panjang saat recovery, bukan dari email bank baru setelah recovery. Job itu berjenis `DELTA`, bukan
-replay recovery `notify=false`, sehingga kontrak “recovery senyap” tidak berubah. Watermark perangkat adalah
-perencana notifikasi lokal yang juga maju saat sinkronisasi biasa, jadi angka itu membuktikan
-transaksi sampai ke aplikasi, **bukan** bahwa push FCM ditampilkan. Tidak ada notifikasi aktif di
-shade saat diperiksa 18.10 WIB dan log FCM pada jendela 15.46–15.49 sudah terputar, sehingga
-tampilan visual tidak terbukti. Yang terbukti adalah pengiriman `SENT` di sisi server. Tick DELTA
-setelah recovery melihat 0–1 pesan dan tidak mengimpor transaksi baru. Karena itu gate “satu email
-bank asli baru → satu transaksi → satu `SENT` → satu notifikasi tampil → tap membuka Transaksi”
-tetap **BLOCKED** sampai ada email baru yang masuk secara alami dan tampilannya dapat ditangkap.
+Batas yang harus dibaca hati-hati: enam event `08:46:15Z–08:49:33Z` berasal dari backlog yang
+diproses job DELTA panjang saat recovery, bukan dari email bank baru setelah recovery. Job itu
+berjenis `DELTA`, bukan replay recovery `notify=false`, sehingga kontrak “recovery senyap” tidak
+berubah. Setelah recovery, tiga email bank asli masuk secara alami dan diimpor 19.25/19.40/20.43
+WIB; masing-masing menghasilkan satu transaksi, satu event `SENT`, dan satu delivery `SENT`
+(`12:25:57Z`/`12:40:59Z`/`13:43:55Z`). Log perangkat menunjukkan `PamFirebaseMessagingService`
+berjalan 20.44.23 WIB dan `NotificationProvider` memperbarui usage notifikasi 20.44.26. Namun APK
+final dipasang 20.46.56 sehingga notifikasi terhapus sebelum dapat di-screenshot atau di-tap.
+Watermark perangkat adalah perencana notifikasi lokal yang juga maju saat sinkronisasi biasa, jadi
+angka itu membuktikan transaksi sampai ke aplikasi, **bukan** bahwa push FCM ditampilkan. Karena
+itu gate “satu email bank asli baru → satu transaksi → satu `SENT` → satu notifikasi tampil → tap
+membuka Transaksi” adalah **PASS sampai service perangkat** dan **BLOCKED pada tampilan visual/tap**
+sampai ada email baru setelah instalasi APK final yang tampilannya dapat ditangkap.

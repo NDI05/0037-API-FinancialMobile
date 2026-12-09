@@ -202,7 +202,8 @@ persetujuan untuk SHA yang dipilih; persetujuan lama (`273344b` atau `84f0b3f`) 
   lima grant sudah terdaftar; repo hanya memuat template.
 - **Verifikasi schema 36 pada database UAT: BELUM TERVERIFIKASI EKSPLISIT** — workflow melewati
   pemeriksaan karena env service tidak terbaca akun deploy; API readiness setelah restart menunjukkan
-  migrasi diterapkan. Perintah operator ada di §12.
+  migrasi diterapkan. Perintah operator ada di §12. **Superseded:** verifikasi operator langsung
+  sesudah §12 mengembalikan `schemaVersion=36`, `appliedCount=36`, dan `migration036Applied=true`.
 - **Build/verifikasi artifact di GitHub runner: PASS setelah deploy** — run `48252147904` membangun
   dan memverifikasi artifact (lihat §12).
 - **Binary Linux/amd64 diuji eksekusinya di host: PASS untuk `pam-api`/`pam-sweep` (readiness);
@@ -273,7 +274,8 @@ Verifikasi host dan publik:
 - `/openapi.json` host identik dengan kandidat: 48 path, parameter `day`, state `CANCELLED`
 - **Schema 36 belum diverifikasi eksplisit:** `schema_check=skipped reason=env_unreadable` karena
   `/etc/pam/pam-api.env` tidak terbaca akun deploy. API siap setelah restart, sehingga migrasi
-  diterapkan; verifikasi operator tetap diperlukan.
+  diterapkan; verifikasi operator tetap diperlukan. **Superseded:** verifikasi langsung di bagian
+  akhir dokumen mengembalikan `schemaVersion=36`, `appliedCount=36`, `migration036Applied=true`.
 - **Sweep:** timer/service tidak aktif (preflight tidak gagal); `DELETION_SWEEP_ENABLED` tidak
   terbaca (`sweep_preflight_warning env=unreadable`), pemilik mengonfirmasi false.
 

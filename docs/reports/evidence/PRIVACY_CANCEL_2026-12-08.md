@@ -340,7 +340,8 @@ Deploy sudah dijalankan; command cancel belum dieksekusi pada UAT. Angka UAT (ju
 status owner, timestamp sync) harus diverifikasi ulang dengan preflight read-only sebelum apply.
 Jangan menyalin identifier dari dokumen ini; gunakan nilai yang diberikan out-of-band.
 
-**AWAITING OWNER APPROVAL for UAT execution** — satu keputusan yang perlu diotorisasi:
+**AWAITING OWNER APPROVAL for UAT execution** — status ini **superseded** oleh §8.2: pemilik
+mengeksekusi pembatalan pada 9 Desember 2026 pukul 15.45 WIB. Satu keputusan yang perlu diotorisasi:
 menyetujui deploy migrasi `036` bersama branch ini ke UAT dan menjalankan **satu** command
 `pam-privacy cancel --owner <OWNER_ID> --request <REQUEST_ID> --actor <ACTOR_OWNER_ID>
 --reason owner-requested --apply` setelah dry-run di atas ditinjau. Otorisasi ini tidak mencakup
@@ -357,7 +358,8 @@ Deploy kandidat kode `7a574f6` (merge `73bc085`) berhasil pada 9 Desember 2026, 
 Schema `036` belum diverifikasi eksplisit karena `/etc/pam/pam-api.env` tidak terbaca akun deploy
 (`schema_check=skipped reason=env_unreadable`); operator harus menjalankan `pam-privacy schema
 --require 36` sebelum audit. `cancel --apply` tetap **AWAITING OWNER APPROVAL** dan belum
-dijalankan; audit/dry-run read-only juga belum dijalankan.
+dijalankan; audit/dry-run read-only juga belum dijalankan. **Superseded:** §8.2 mencatat eksekusi
+nyata 9 Desember 2026, schema 36 terverifikasi, dan audit live.
 
 ### 8.2 Eksekusi dan audit live 9 Desember 2026
 
