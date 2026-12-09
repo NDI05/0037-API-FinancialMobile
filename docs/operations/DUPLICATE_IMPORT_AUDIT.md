@@ -189,3 +189,23 @@ menghapus baris.
 2. Putuskan apakah `EMAIL` tanpa `sourceRef` harus ditolak (breaking untuk klien lama) atau tetap
    diterima dengan peringatan. Perubahan ini menyentuh kontrak impor, jadi jangan diterapkan tanpa
    keputusan Lead.
+
+## Hasil audit live 9 Desember 2026
+
+Audit read-only pada database host UAT (schema 36) untuk 13 November 2026 WIB:
+
+| Pemeriksaan | Hasil |
+| --- | --- |
+| Baris `MANUAL` pada 13 Nov | 0 baris; pasangan manual yang disebut di atas tidak lagi ada di database host |
+| Baris `EMAIL` pada 13 Nov | 8 baris |
+| Kelompok duplikat (owner, arah, nominal, menit) | 1 kelompok `EMAIL`, 2 baris |
+| Fingerprint dalam kelompok | 2 fingerprint berbeda |
+| `source_ref_hash` dalam kelompok | 2 nilai berbeda, tidak ada yang `NULL` |
+| Waktu impor | Kedua baris dibuat pada batch yang sama; bukan replay dua waktu berbeda |
+| `bank_id` | Kosong untuk kedua baris; tidak terikat bank tertentu |
+
+Kesimpulan: pada database host saat ini tidak ada bukti duplikasi impor 13 November. Kelompok
+`EMAIL` yang tersisa memiliki dua identitas sumber berbeda dan dua fingerprint berbeda, sehingga
+sesuai kontrak merupakan dua pesan/transaksi terpisah. Tidak ada baris yang dikoreksi atau dihapus.
+Pasangan manual historis tidak dapat diaudit karena tidak ada di database ini; jika muncul di
+salinan lain, jalankan kueri diagnostik di atas pada salinan tersebut.

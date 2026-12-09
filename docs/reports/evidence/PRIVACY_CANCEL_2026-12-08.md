@@ -306,9 +306,9 @@ $ DATABASE_URL=file:<isolated>/r08-privacy.db APP_ENV=development \
 {"mode":"dry-run","pendingRequests":1,"pendingOwners":1,"oldestRequestedAt":"2026-12-06T11:00:00Z","remainingRequests":1,"remainingOwners":1}
 ```
 
-Probe berisi dua request `PENDING`; request A sudah `CANCELLED`, sehingga agregat hanya
-menghitung owner B yang masih `PENDING`. Ini membuktikan sweep tidak memproses `CANCELLED` dan
-tidak ada owner yang terhapus. `DELETION_SWEEP_ENABLED` tetap `false`.
+Probe berisi satu request `PENDING` (owner B) dan satu request `CANCELLED` (owner A), sehingga
+agregat hanya menghitung owner B yang masih `PENDING`. Ini membuktikan sweep tidak memproses
+`CANCELLED` dan tidak ada owner yang terhapus. `DELETION_SWEEP_ENABLED` tetap `false`.
 
 Verifikasi baris probe setelah cancel:
 
@@ -358,3 +358,35 @@ Schema `036` belum diverifikasi eksplisit karena `/etc/pam/pam-api.env` tidak te
 (`schema_check=skipped reason=env_unreadable`); operator harus menjalankan `pam-privacy schema
 --require 36` sebelum audit. `cancel --apply` tetap **AWAITING OWNER APPROVAL** dan belum
 dijalankan; audit/dry-run read-only juga belum dijalankan.
+
+### 8.2 Eksekusi dan audit live 9 Desember 2026
+
+Bagian ini menggantikan status “AWAITING OWNER APPROVAL” di atas. Pemilik mengeksekusi pembatalan
+pada 9 Desember 2026 pukul 15.45 WIB; angka di bawah diukur langsung dari host UAT melalui SSH
+read-only dan binary operator rilis `73bc085…-48252147904-1`.
+
+```text
+$ pam-privacy schema --require 36
+{"schemaVersion":36,"appliedCount":36,"deletionRequestsTable":true,
+ "cancellationColumns":true,"migration036Applied":true,"readyForCancel":true}
+```
+
+```text
+$ pam-privacy audit --owner <OWNER> --request <REQUEST>
+ownerFound=true, ownerStatus=ACTIVE, schemaReady=true
+pendingRequestCount=0, requestStateCounts={"CANCELLED":1}
+cancelledAt=2026-12-09T08:45:41Z (15:45:41 WIB), completedAt=null
+cancelReason=owner-requested, cancelAuditCount=1
+gmail.state=ACTIVE, gmail.syncState=idle, gmail.lastSuccessAt=2026-12-09T11:05:54Z
+```
+
+Request dibuat pada 6 Desember 2026 pukul 17.41 WIB, sehingga usia request saat audit adalah
+3,02 hari. `completedAt` tetap kosong dan tidak ada agregat yang dihapus. Ini adalah eksekusi nyata
+di UAT, berbeda dari probe sintetis §5 (`cancelledAt` 8 Desember 2026).
+
+`pam-deletion-sweep.timer` dan service-nya `inactive`; `DELETION_SWEEP_ENABLED` tidak ada di
+`/etc/pam/pam-api.env` maupun unit, sehingga nilai efektifnya adalah default kode `false`. Tidak
+ada request `PENDING`, dan sweep tidak dijalankan.
+
+Status gate R-08 live: **PASS** untuk pembatalan, audit, schema 36, akun utama aktif, dan sweep
+OFF. Gate `COMPLETED` dengan akun Google uji kosong tetap terpisah dan belum dijalankan.

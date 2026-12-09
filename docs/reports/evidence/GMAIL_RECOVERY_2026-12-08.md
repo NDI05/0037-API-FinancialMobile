@@ -240,3 +240,53 @@ notifikasi.
 | `internal/store/gmail.go` | `LastCompletedGmailDeltaAt` sebagai anchor cakupan yang durable. |
 | `internal/gmail/sync_test.go` | Fixture resume dibuat konsisten (`connected_at` = `last_success_at` = 72 jam lalu) sesuai anchor baru. |
 | `internal/gmail/recovery_gap_test.go` | Lima belas tes regresi untuk seluruh skenario di atas. |
+
+## Verifikasi live 9 Desember 2026
+
+Akses: SSH `pam@<host>` dengan kunci deploy, `sudo` read-only untuk membaca environment service.
+Tidak ada tulisan ke database. `pam-privacy schema --require 36` mengembalikan `schemaVersion=36`
+dan `migration036Applied=true`.
+
+| Item | Hasil terukur |
+| --- | --- |
+| Koneksi primer | `state=ACTIVE`, `sync_state=idle`, cursor dan refresh token ada, `last_success_at=2026-12-09T11:05:54Z` (18.05.54 WIB), tanpa `last_error_code` |
+| Job recovery panjang | `DELTA`, periode 2–4 Des, `attempts=2579`, `pages_done=6`, `seen=261`, `imported=17`, `duplicate=0`, `skipped=244`, selesai `08:49:33Z` (15.49.33 WIB) |
+| Backfill 13 bulan | 13 job `COMPLETE` (Des 2025–Des 2026), `seen=69`, `imported=43`, `duplicate=0`, `skipped=26`, `08:50:53Z–09:02:55Z` (15.50–16.02 WIB) |
+| Transaksi 4 Des | 7 baris: Jago 2, Mandiri 5 |
+| Transaksi 5–9 Des | 16 baris: 5 Des 3, 6 Des 3, 7 Des 2, 8 Des 6, 9 Des 2 — cocok dengan 16 yang terlihat di Xiaomi |
+| Total setelah 4 Des | 23 baris, seluruhnya `EMAIL`; tidak ada baris `MANUAL` baru |
+| Duplikat fingerprint | 0 grup; tiga pasangan arah+nominal sama (termasuk 6–7 Des) memiliki `source_ref_hash` berbeda, sehingga bukan replay |
+| Job terbuka | 0 |
+| Cursor | `history_cursor` ada; tick DELTA tiap ~15 menit `COMPLETE` dengan `seen=0/1`, tanpa error |
+| Skip | `unverified_sender=186`, `message_missing=42`, `unsupported_method=22`, `unsupported_template=13`, `status_unproven=8`, `bank_not_selected=1` |
+
+Kandidat per bank per hari (audit pengirim/subjek, bukan angka impor): Mandiri 6/3/3/4/10+`has_more`/2
+dan Jago 3/0/1/0/3/1 untuk 4–9 Des. Angka baseline 13 Mandiri + 1 Jago tidak tereproduksi karena
+filter subjek dan batas halaman berbeda; angka itu tidak boleh dipakai sebagai jumlah impor.
+Delapan kandidat Jago menghasilkan tiga transaksi, dan kandidat Mandiri yang lebih banyak
+menghasilkan 20 transaksi karena satu email dapat memuat lebih dari satu pergerakan.
+
+Kesimpulan recovery: jendela 13 bulan selesai, kursor maju setelah pemrosesan, tidak ada job
+terbuka, tidak ada duplikat, dan alasan skip tercatat. Format `after:<epoch>` terbukti bekerja pada
+mailbox ini (`seen=261`, `imported>0`), sehingga risiko “nol karena format query” tidak lagi terbuka
+untuk mailbox ini.
+
+### DELTA dan FCM live
+
+| Item | Hasil |
+| --- | --- |
+| Event notifikasi | 23 transaksi pasca-4 Des memiliki tepat satu keanggotaan event; total 10 event `origin=DELTA`, `state=SENT` (4 pada 4 Des, 6 pada 9 Des `08:46:15Z–08:49:33Z`), `tx_count` 1/2/3/4 |
+| Delivery | 10 delivery `SENT` total; 6 di antaranya pada 9 Des `08:46:22Z–08:49:52Z`, `attempts=1` |
+| Preferensi/device | preferensi owner `enabled=1`; 2 device aktif, 1 device revoked |
+| Perangkat Xiaomi | watermark **perencana notifikasi lokal** memuat 23 ID transaksi pasca-4 Des dan 17 ID transaksi anggota event; prefs berubah 15.49 WIB; izin dan channel aktif |
+
+Batas yang harus dibaca hati-hati: enam event di atas berasal dari backlog yang diproses job DELTA
+panjang saat recovery, bukan dari email bank baru setelah recovery. Job itu berjenis `DELTA`, bukan
+replay recovery `notify=false`, sehingga kontrak “recovery senyap” tidak berubah. Watermark perangkat adalah
+perencana notifikasi lokal yang juga maju saat sinkronisasi biasa, jadi angka itu membuktikan
+transaksi sampai ke aplikasi, **bukan** bahwa push FCM ditampilkan. Tidak ada notifikasi aktif di
+shade saat diperiksa 18.10 WIB dan log FCM pada jendela 15.46–15.49 sudah terputar, sehingga
+tampilan visual tidak terbukti. Yang terbukti adalah pengiriman `SENT` di sisi server. Tick DELTA
+setelah recovery melihat 0–1 pesan dan tidak mengimpor transaksi baru. Karena itu gate “satu email
+bank asli baru → satu transaksi → satu `SENT` → satu notifikasi tampil → tap membuka Transaksi”
+tetap **BLOCKED** sampai ada email baru yang masuk secara alami dan tampilannya dapat ditangkap.

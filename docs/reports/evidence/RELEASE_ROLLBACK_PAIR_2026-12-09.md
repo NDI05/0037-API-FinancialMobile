@@ -291,3 +291,22 @@ pam-privacy cancel --owner "$OWNER_ID" --request "$REQUEST_ID" \
 `audit` dan `cancel --dry-run` adalah read-only; `--apply` memerlukan persetujuan terpisah setelah
 dry-run ditinjau. Tidak ada rollback pada deploy ini; pasangan api+sweep committed dan privacy
 di-staging.
+
+## Verifikasi operator langsung, 9 Desember 2026
+
+Akses SSH `pam@<host>` dengan kunci deploy dan `sudo` read-only. Angka di bawah diukur langsung,
+bukan dari log workflow.
+
+| Pemeriksaan | Hasil |
+| --- | --- |
+| `pam-privacy schema --require 36` | `schemaVersion=36`, `appliedCount=36`, `migration036Applied=true`, `readyForCancel=true` |
+| `sha256sum` `/opt/pam-api/pam-api` | `1978cb62303278d9c92e29a55ff5ed973314a5dda5f3b4aae840c9e1a2786b00` |
+| `sha256sum` `/opt/pam-api/pam-sweep` | `827b63223ad084514fdea420b0eda035709be7c50b71da7e2997ffb6c80cdf79` |
+| `sha256sum` operator `pam-privacy` | `5079df0b4e05ee1d28bb7160c68eeebb02041d47a648abf6f021c80946c9994a` |
+| `/openapi.json` | 200; sha256 `772bb18b12288c0851fbe1c650ea4db3e5da4aac925bcd4daf8d335b0670f520`, byte-identik dengan kandidat |
+| Sweep | `pam-deletion-sweep.timer` dan service `inactive`; `DELETION_SWEEP_ENABLED` tidak ada di env/unit, sehingga default kode `false` |
+| Audit privacy | `ownerFound=true`, `ownerStatus=ACTIVE`, `pendingRequestCount=0`, `requestStateCounts={"CANCELLED":1}`, `cancelAuditCount=1` |
+
+Dengan ini klaim “schema 36 belum diverifikasi eksplisit” dan “checksum host hanya attestasi
+workflow” sudah digantikan oleh pengukuran langsung. Tidak ada deploy ulang, rollback, atau
+perubahan data pada verifikasi ini.
