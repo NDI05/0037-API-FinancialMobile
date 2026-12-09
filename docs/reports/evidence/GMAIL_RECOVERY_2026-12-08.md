@@ -255,7 +255,7 @@ dan `migration036Applied=true`.
 | Transaksi 4 Des | 7 baris: Jago 2, Mandiri 5 |
 | Transaksi 5–9 Des | 16 baris: 5 Des 3, 6 Des 3, 7 Des 2, 8 Des 6, 9 Des 2 — cocok dengan 16 yang terlihat di Xiaomi |
 | Total setelah 4 Des | 23 baris, seluruhnya `EMAIL`; tidak ada baris `MANUAL` baru |
-| Duplikat fingerprint | 0 grup; tiga pasangan arah+nominal sama (termasuk 6–7 Des) memiliki `source_ref_hash` berbeda, sehingga bukan replay |
+| Duplikat fingerprint | 0 grup; empat kelompok arah+nominal sama (lima pasangan berurutan, termasuk pasangan 6–7 Des berjarak 17,3 jam) seluruhnya memiliki fingerprint dan `source_ref_hash` berbeda, sehingga bukan replay |
 | Job terbuka | 0 |
 | Cursor | `history_cursor` ada; tick DELTA tiap ~15 menit `COMPLETE` dengan `seen=0/1`, tanpa error |
 | Skip | `unverified_sender=186`, `message_missing=42`, `unsupported_method=22`, `unsupported_template=13`, `status_unproven=8`, `bank_not_selected=1` |
