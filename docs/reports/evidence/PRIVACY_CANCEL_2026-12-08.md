@@ -130,11 +130,13 @@ export ACTOR_OWNER_ID='<ACTOR_OWNER_ID>'
   --request "$REQUEST_ID"
 ```
 
-Bila binary belum terpasang, build dari branch ini (bukan dari `main`):
+Di UAT, gunakan binary dari rilis committed
+(`/opt/pam-api/releases/<release-id>/operator/pam-privacy`) dan sidecar `.sha256`; jangan
+menyalinnya ke `/opt/pam-api/pam-privacy` atau membuat unit systemd. Untuk pengujian lokal, build
+dari branch ini (bukan dari `main`):
 
 ```bash
 ./scripts/go.sh build -o bin/pam-privacy ./cmd/pam-privacy
-sudo install -m 0755 bin/pam-privacy /opt/pam-api/pam-privacy
 ```
 
 Command memakai `store.OpenExisting`; **tidak** menjalankan migrasi. Migrasi `036` harus sudah
@@ -142,7 +144,8 @@ diterapkan oleh API/deploy. Dry-run melaporkan `schemaReady:false` dan menolak a
 `cancelled_at`/`cancel_reason`/`cancelled_by` belum ada.
 
 `--reason` adalah kode huruf kecil `[a-z0-9._-]{3,64}` (contoh: `owner-requested`,
-`uat-recovery`, `request-created-in-error`). Ini mencegah PII masuk ke `admin_audit`.
+`uat-recovery`, `request-created-in-error`). Operator wajib memakai kode yang disetujui dan tidak
+menempelkan PII; regex ini membatasi bentuk, tetapi tidak menolak string yang seluruhnya angka.
 
 ### 4.1 Predicate compare-and-set
 
@@ -287,9 +290,11 @@ Tes baru yang membuktikan acceptance:
 | `TestPrivacyCancelDryRunApplyAndReplay` | Dry-run tidak mengubah state/audit; apply menulis satu audit; replay `alreadyCancelled` tanpa tulisan kedua. |
 | `TestPrivacyCancelRejectsConflictingFlagsAndUnknownTarget` | `--dry-run --apply` dan request id tak dikenal ditolak tanpa perubahan. |
 
-Tes migrasi yang diperbarui: fresh/upgrade sekarang berakhir di **36** migrasi
-(`036_deletion_requests_cancelled`). Migrasi menyalin seluruh baris lama apa adanya dan hanya
-menambah state `CANCELLED` serta kolom `cancelled_at`, `cancel_reason`, `cancelled_by`.
+Fresh/upgrade yang ada berakhir di **36** migrasi. Preservasi baris `deletion_requests` lama
+dibuktikan oleh `TestPrivacySchemaReports35Then36WithoutPII` (9 Desember 2026) dan harness
+independen 9 Desember 2026; tidak ada tes repo khusus bernama `036_deletion_requests_cancelled`.
+Migrasi menyalin seluruh baris lama apa adanya dan hanya menambah state `CANCELLED` serta kolom
+`cancelled_at`, `cancel_reason`, `cancelled_by`.
 
 ## 7. Verifikasi R-08
 
@@ -313,6 +318,19 @@ owner B: PENDING   | cancelled_at NULL    | completed_at NULL | audit 0
 transactions = 1 (tidak berubah)
 gmail connection dengan refresh token = 1 (tidak berubah)
 ```
+
+## 7.1 Temuan rendah (9 Desember 2026)
+
+- Replay `CANCELLED` mengembalikan `alreadyCancelled` sebelum validasi aktor/reason; tidak ada
+  tulisan dan audit tidak berubah, tetapi operator tidak diberi tahu bahwa aktor/reason tidak akan
+  pernah tercatat.
+- `schemaReady=false` juga muncul bila owner tidak ditemukan; rencana eksekusi wajib memeriksa
+  `ownerFound=true` lebih dulu.
+- Regex reason membatasi bentuk slug, tetapi belum menolak string yang seluruhnya angka; gunakan
+  kode yang disetujui dan jangan menempelkan PII.
+- Bila baris hilang antara SELECT dan UPDATE, error SQL mentah muncul, bukan `ErrNotFound`.
+- Migrasi 036 membangun ulang tabel dalam satu transaksi; aman untuk tabel UAT kecil, tetapi
+  menahan write lock selama penyalinan pada tabel besar.
 
 ## 8. Gate
 

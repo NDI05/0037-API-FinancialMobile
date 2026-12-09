@@ -73,9 +73,17 @@ pam-privacy  vcs.revision=7a574f6cf70fd842ab66a9873cf325c5975ab8eb  vcs.modified
              sha256=98b4e32b9d01c0b88e30e1b9ae925856500ac7f2148bea84bf2dbc2575e67f53
 ```
 
-Hash di atas adalah build referensi lokal dari commit kode. Workflow membangun ulang dari
-`GITHUB_SHA` `main` hasil merge dan memverifikasi artifact-nya sendiri; hash host belum diambil
-karena tidak ada deploy.
+Hash di atas adalah build referensi lokal dari commit kode `7a574f6`. Workflow membangun ulang
+dari `GITHUB_SHA` `main` hasil merge dan memverifikasi artifact-nya sendiri; hash host belum diambil
+karena tidak ada deploy. Build pada docs tip `a984ec0` menghasilkan checksum berbeda karena stempel
+VCS; target deploy yang diminta tetap commit kode `7a574f6`, dan commit dokumen setelahnya tidak
+termasuk SHA deploy.
+
+**Verifikasi ulang lead (9 Desember 2026).** `gofmt -l cmd internal`, `go vet ./...`,
+`go build ./...`, `go test ./... -count=1`, dan `bash scripts/deploy/test-release-pair.sh`
+dijalankan ulang pada docs tip `a984ec0` (kode sama dengan `7a574f6`): PASS, `cases=18
+assertions=133 failed=0`. Build Linux/amd64 pada `a984ec0` juga `vcs.modified=false`; checksumnya
+berbeda dari tabel di atas karena stempel VCS, bukan karena perubahan kode.
 
 ## 4. Matriks harness
 
