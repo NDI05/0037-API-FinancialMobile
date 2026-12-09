@@ -334,14 +334,27 @@ gmail connection dengan refresh token = 1 (tidak berubah)
 
 ## 8. Gate
 
-> **NOT RUN on UAT — requires owner approval.**
+> **Deploy DONE 9 Des 2026; command cancel belum dijalankan — requires owner approval.**
 
-Belum ada eksekusi pada UAT. Angka UAT (jumlah `PENDING`, status owner, timestamp sync) harus
-diverifikasi ulang dengan preflight read-only sebelum apply. Jangan menyalin identifier dari
-dokumen ini; gunakan nilai yang diberikan out-of-band.
+Deploy sudah dijalankan; command cancel belum dieksekusi pada UAT. Angka UAT (jumlah `PENDING`,
+status owner, timestamp sync) harus diverifikasi ulang dengan preflight read-only sebelum apply.
+Jangan menyalin identifier dari dokumen ini; gunakan nilai yang diberikan out-of-band.
 
 **AWAITING OWNER APPROVAL for UAT execution** — satu keputusan yang perlu diotorisasi:
 menyetujui deploy migrasi `036` bersama branch ini ke UAT dan menjalankan **satu** command
 `pam-privacy cancel --owner <OWNER_ID> --request <REQUEST_ID> --actor <ACTOR_OWNER_ID>
 --reason owner-requested --apply` setelah dry-run di atas ditinjau. Otorisasi ini tidak mencakup
 sweep, penghapusan data, atau pencabutan token Gmail.
+
+### 8.1 Deploy 9 Desember 2026
+
+Deploy kandidat kode `7a574f6` (merge `73bc085`) berhasil pada 9 Desember 2026, workflow run
+`48252147904`, release ID
+`73bc08596966936de5dee3c0fe666931564f2da3-48252147904-1`. Binary operator tersedia di
+`/opt/pam-api/releases/73bc08596966936de5dee3c0fe666931564f2da3-48252147904-1/operator/pam-privacy`
+(SHA-256 `5079df0b…994a`). API siap dan `/openapi.json` host cocok dengan kandidat.
+
+Schema `036` belum diverifikasi eksplisit karena `/etc/pam/pam-api.env` tidak terbaca akun deploy
+(`schema_check=skipped reason=env_unreadable`); operator harus menjalankan `pam-privacy schema
+--require 36` sebelum audit. `cancel --apply` tetap **AWAITING OWNER APPROVAL** dan belum
+dijalankan; audit/dry-run read-only juga belum dijalankan.

@@ -4,7 +4,9 @@ Tanggal: **9 Desember 2026 WIB**
 Branch: `work/sprint5-integration`
 Kandidat kode: **`7a574f6cf70fd842ab66a9873cf325c5975ab8eb`** (`build(deploy): carry verified pam-privacy in the release set`)
 Basis: `c6e2c82` (kode final terintegrasi `33962f9`)
-Lingkungan: macOS lokal untuk build/test/harness; **tidak ada** dispatch, merge, deploy, koneksi host UAT, Gmail, atau data nyata.
+Lingkungan: build/test/harness lokal pada 9 Desember 2026. Deploy UAT kemudian dijalankan setelah
+persetujuan pemilik (lihat §12); tidak ada akses Gmail atau perubahan data nyata selain migrasi yang
+dipicu deploy.
 
 ## 1. Ringkasan dan batas
 
@@ -192,16 +194,19 @@ Teks persetujuan yang harus diberikan pemilik sebelum dispatch/merge:
 Persetujuan ini **tidak** diberikan atau dijalankan oleh sesi ini. Manual dispatch juga memerlukan
 persetujuan untuk SHA yang dipilih; persetujuan lama (`273344b` atau `84f0b3f`) tidak berlaku.
 
-## 9. Blocker dan yang tidak dijalankan
+## 9. Status sebelum deploy
 
-- **Deploy, merge, push `main`, dan manual dispatch: NOT RUN** sesuai batas tugas.
+- **Deploy, merge, push `main`, dan manual dispatch: NOT RUN pada saat bagian ini ditulis**; deploy
+  kemudian dijalankan setelah persetujuan (lihat §12).
 - **Verifikasi isi sudoers host: BLOCKED** — tidak ada akses host dari sesi ini. Pemilik melaporkan
   lima grant sudah terdaftar; repo hanya memuat template.
-- **Verifikasi schema 36 pada database UAT: NOT RUN** — memerlukan deploy atau akses operator.
-  Perintah operator sudah disediakan; hasilnya harus dilampirkan sebelum UAT dinyatakan siap.
-- **Build/verifikasi artifact di GitHub runner: NOT RUN** — workflow belum didispatch.
-- **Binary Linux/amd64 diuji eksekusinya di host: NOT RUN** — build dan Go test lokal PASS; eksekusi
-  `pam-privacy` di Linux terjadi saat deploy/verifikasi operator.
+- **Verifikasi schema 36 pada database UAT: BELUM TERVERIFIKASI EKSPLISIT** — workflow melewati
+  pemeriksaan karena env service tidak terbaca akun deploy; API readiness setelah restart menunjukkan
+  migrasi diterapkan. Perintah operator ada di §12.
+- **Build/verifikasi artifact di GitHub runner: PASS setelah deploy** — run `48252147904` membangun
+  dan memverifikasi artifact (lihat §12).
+- **Binary Linux/amd64 diuji eksekusinya di host: PASS untuk `pam-api`/`pam-sweep` (readiness);
+  `pam-privacy` belum dieksekusi operator** — lihat §12.
 - Risiko yang tersisa: API lama pasca-rollback tidak mengenal state `CANCELLED`; backup/snapshot
   database dan retensi backup tetap di luar cakupan tooling ini.
 
@@ -233,5 +238,56 @@ go test ./... -count=1
 bash scripts/deploy/test-release-pair.sh # 18 kasus, 133 assertion
 ```
 
-Build referensi Linux/amd64 dan pemeriksaan stempel VCS mengikuti §3. Semua perintah dijalankan
-lokal; tidak ada koneksi ke host UAT.
+Build referensi Linux/amd64 dan pemeriksaan stempel VCS mengikuti §3. Perintah di atas dijalankan
+lokal sebelum deploy.
+
+## 12. Deploy UAT 9 Desember 2026
+
+Persetujuan pemilik: merge `work/sprint5-integration` (`73bc085`, kode `7a574f6`) ke `main`, deploy
+tiga binary, migrasi `036` forward-only, sweep OFF, dan backup database pra-deploy yang sudah
+dibuat/diverifikasi (lokasi tidak dicatat di repo).
+
+| Langkah | Hasil |
+| --- | --- |
+| Merge | fast-forward `4d025dc` → `73bc085`; push `main` memicu `deploy-host` |
+| Workflow | run [`48252147904`](https://github.com/NDI05/0037-API-FinancialMobile/actions/runs/48252147904), **success**, 2m38s |
+| Build | ketiga binary `vcs.revision=73bc085…`, `vcs.modified=false` |
+| Release ID | `73bc08596966936de5dee3c0fe666931564f2da3-48252147904-1` |
+| Operator path | `/opt/pam-api/releases/73bc08596966936de5dee3c0fe666931564f2da3-48252147904-1/operator/pam-privacy` |
+
+Checksum artifact yang terverifikasi dan terpasang:
+
+| Binary | SHA-256 |
+| --- | --- |
+| `pam-api` | `1978cb62303278d9c92e29a55ff5ed973314a5dda5f3b4aae840c9e1a2786b00` |
+| `pam-sweep` | `827b63223ad084514fdea420b0eda035709be7c50b71da7e2997ffb6c80cdf79` |
+| `pam-privacy` | `5079df0b4e05ee1d28bb7160c68eeebb02041d47a648abf6f021c80946c9994a` |
+
+Checksum ini berbeda dari build referensi `7a574f6` di §3 karena stempel VCS `GITHUB_SHA`, bukan
+karena perubahan kode.
+
+Verifikasi host dan publik:
+
+- `release_pair_ok … privacy_state=staged readiness=ok`
+- `host_checksums_ok`, `host_readiness_ok`, `/healthz` dan `/readyz` publik 200
+- `/openapi.json` host identik dengan kandidat: 48 path, parameter `day`, state `CANCELLED`
+- **Schema 36 belum diverifikasi eksplisit:** `schema_check=skipped reason=env_unreadable` karena
+  `/etc/pam/pam-api.env` tidak terbaca akun deploy. API siap setelah restart, sehingga migrasi
+  diterapkan; verifikasi operator tetap diperlukan.
+- **Sweep:** timer/service tidak aktif (preflight tidak gagal); `DELETION_SWEEP_ENABLED` tidak
+  terbaca (`sweep_preflight_warning env=unreadable`), pemilik mengonfirmasi false.
+
+Verifikasi operator yang belum dijalankan (butuh env/root dan ID out-of-band):
+
+```bash
+set -a; . /etc/pam/pam-api.env; set +a
+/opt/pam-api/releases/73bc08596966936de5dee3c0fe666931564f2da3-48252147904-1/operator/pam-privacy \
+  schema --require 36
+pam-privacy audit --owner "$OWNER_ID" --request "$REQUEST_ID"
+pam-privacy cancel --owner "$OWNER_ID" --request "$REQUEST_ID" \
+  --actor "$ACTOR_OWNER_ID" --reason owner-requested --dry-run
+```
+
+`audit` dan `cancel --dry-run` adalah read-only; `--apply` memerlukan persetujuan terpisah setelah
+dry-run ditinjau. Tidak ada rollback pada deploy ini; pasangan api+sweep committed dan privacy
+di-staging.
