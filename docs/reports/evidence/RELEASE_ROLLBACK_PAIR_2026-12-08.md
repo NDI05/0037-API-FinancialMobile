@@ -1,5 +1,8 @@
 # Release pair `pam-api` + `pam-sweep` — rollback evidence
 
+> Lanjutan 9 Desember 2026: release set kini juga membawa `pam-privacy` (operator, bukan
+> service). Lihat [`RELEASE_ROLLBACK_PAIR_2026-12-09.md`](RELEASE_ROLLBACK_PAIR_2026-12-09.md).
+
 Tanggal: **8 Desember 2026 WIB**
 Branch: `work/sprint5-integration`
 Kandidat implementasi: **`84f0b3f`** (`build(deploy): install api and sweep as one release pair`)

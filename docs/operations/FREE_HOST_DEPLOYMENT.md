@@ -50,7 +50,7 @@ curl -fsS https://<domain>/healthz
 curl -fsS https://<domain>/readyz
 ```
 
-## 3. Siapkan deploy pasangan rilis (sekali)
+## 3. Siapkan deploy set rilis (sekali)
 
 Workflow deploy memakai akun SSH pada secret `DEPLOY_USER`. Akun itu bukan
 tentunya user service `pam`; `bootstrap.sh` membuat `pam` dengan shell
