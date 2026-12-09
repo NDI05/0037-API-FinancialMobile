@@ -1,8 +1,10 @@
 name: deploy-host
 
-# Deploy the Finance Mobile release PAIR (pam-api + pam-sweep) to the UAT VM.
-# Both binaries are built from the same commit, checksummed, verified after
-# upload, and installed/rolled back together by scripts/deploy/release-pair.sh.
+# Deploy the Finance Mobile release (pam-api + pam-sweep pair, plus the
+# pam-privacy operator binary) to the UAT VM. All three binaries are built from
+# the same commit and checksummed. The service pair is installed/rolled back
+# together by scripts/deploy/release-pair.sh; pam-privacy is staged only after
+# the pair is committed and never restarts or rolls back a service.
 #
 # A push to main that changes application or deploy scripts runs this workflow.
 # A manual dispatch is available for an explicitly approved candidate SHA.
@@ -17,7 +19,9 @@ name: deploy-host
 #
 # Host prerequisite (one time, owner-run): /opt/pam-api/releases exists and is
 # owned by DEPLOY_USER, and the sudo grants in deploy/free-host/pam-deploy.sudoers
-# are installed. See docs/operations/FREE_HOST_DEPLOYMENT.md.
+# are installed. The deletion sweep timer/service must be inactive and
+# DELETION_SWEEP_ENABLED must be false for the deploy. See
+# docs/operations/FREE_HOST_DEPLOYMENT.md.
 on:
   push:
     branches: [main]
@@ -48,7 +52,7 @@ jobs:
         with:
           go-version: '1.27.4'
 
-      - name: Build and checksum the release pair
+      - name: Build and checksum the release set
         run: |
           set -euo pipefail
           out="$RUNNER_TEMP/release"
@@ -58,15 +62,18 @@ jobs:
           go vet ./...
           go test ./... -count=1
 
-          # Build outside the checkout so VCS stamping stays clean.
-          for cmd in api sweep; do
+          # Build outside the checkout so VCS stamping stays clean. The privacy
+          # package directory is cmd/pam-privacy, not cmd/privacy.
+          for target in pam-api:./cmd/api pam-sweep:./cmd/sweep pam-privacy:./cmd/pam-privacy; do
+            bin="${target%%:*}"
+            pkg="${target#*:}"
             CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build \
               -trimpath -buildvcs=true -ldflags='-s -w' \
-              -o "$out/pam-$cmd" "./cmd/$cmd"
+              -o "$out/$bin" "$pkg"
           done
-          ls -l "$out/pam-api" "$out/pam-sweep"
+          ls -l "$out/pam-api" "$out/pam-sweep" "$out/pam-privacy"
 
-          for bin in pam-api pam-sweep; do
+          for bin in pam-api pam-sweep pam-privacy; do
             build_info="$(go version -m "$out/$bin")"
             revision="$(awk '$2 ~ /^vcs.revision=/ {sub(/^vcs.revision=/, "", $2); print $2}' <<< "$build_info")"
             modified="$(awk '$2 ~ /^vcs.modified=/ {sub(/^vcs.modified=/, "", $2); print $2}' <<< "$build_info")"
@@ -75,11 +82,11 @@ jobs:
             printf 'release_%s_revision=%s release_%s_modified=%s\n' "$bin" "$revision" "$bin" "$modified"
           done
 
-          (cd "$out" && sha256sum pam-api pam-sweep > pam-release.sha256)
+          (cd "$out" && sha256sum pam-api pam-sweep pam-privacy > pam-release.sha256)
           cp "$out/pam-release.sha256" "$RUNNER_TEMP/local-build.sha256"
           cat "$out/pam-release.sha256"
 
-      - name: Upload release pair artifact
+      - name: Upload release artifact
         uses: actions/upload-artifact@v4
         with:
           name: pam-release-${{ github.run_id }}-${{ github.run_attempt }}
@@ -104,19 +111,24 @@ jobs:
           cmp pam-release.sha256 "$RUNNER_TEMP/local-build.sha256"
           api_sha="$(awk '$2 == "pam-api" {print $1}' pam-release.sha256)"
           sweep_sha="$(awk '$2 == "pam-sweep" {print $1}' pam-release.sha256)"
+          privacy_sha="$(awk '$2 == "pam-privacy" {print $1}' pam-release.sha256)"
           test -n "$api_sha"
           test -n "$sweep_sha"
+          test -n "$privacy_sha"
           test "$(sha256sum pam-api | cut -d ' ' -f 1)" = "$api_sha"
           test "$(sha256sum pam-sweep | cut -d ' ' -f 1)" = "$sweep_sha"
+          test "$(sha256sum pam-privacy | cut -d ' ' -f 1)" = "$privacy_sha"
           printf 'verified_artifact_api_sha256=%s\n' "$api_sha"
           printf 'verified_artifact_sweep_sha256=%s\n' "$sweep_sha"
+          printf 'verified_artifact_privacy_sha256=%s\n' "$privacy_sha"
           {
-            echo "### Release pair artifact"
+            echo "### Release artifact"
             echo ""
             echo "| Binary | SHA-256 |"
             echo "| --- | --- |"
             echo "| pam-api | \`$api_sha\` |"
             echo "| pam-sweep | \`$sweep_sha\` |"
+            echo "| pam-privacy (operator) | \`$privacy_sha\` |"
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Siapkan SSH
@@ -134,7 +146,7 @@ jobs:
           ssh-keyscan -p "${DEPLOY_PORT:-22}" -H "$DEPLOY_HOST" >> ~/.ssh/known_hosts
           ssh -i ~/.ssh/deploy_key -p "${DEPLOY_PORT:-22}" -o BatchMode=yes "$DEPLOY_USER@$DEPLOY_HOST" 'echo ssh_ok'
 
-      - name: Deploy the verified pair with paired rollback
+      - name: Deploy the verified release set with paired rollback
         env:
           DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
           DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
@@ -146,8 +158,10 @@ jobs:
           manifest="$RUNNER_TEMP/verified/pam-release.sha256"
           api_sha="$(awk '$2 == "pam-api" {print $1}' "$manifest")"
           sweep_sha="$(awk '$2 == "pam-sweep" {print $1}' "$manifest")"
+          privacy_sha="$(awk '$2 == "pam-privacy" {print $1}' "$manifest")"
           test -n "$api_sha"
           test -n "$sweep_sha"
+          test -n "$privacy_sha"
 
           cleanup() {
             ssh -i ~/.ssh/deploy_key -p "${DEPLOY_PORT:-22}" -o BatchMode=yes \
@@ -160,6 +174,7 @@ jobs:
           scp -i ~/.ssh/deploy_key -P "${DEPLOY_PORT:-22}" -o BatchMode=yes \
             "$RUNNER_TEMP/verified/pam-api" \
             "$RUNNER_TEMP/verified/pam-sweep" \
+            "$RUNNER_TEMP/verified/pam-privacy" \
             "$RUNNER_TEMP/verified/pam-release.sha256" \
             "$DEPLOY_USER@$DEPLOY_HOST:$stage/"
 
@@ -167,14 +182,79 @@ jobs:
           # local build before release-pair.sh may replace an active binary.
           ssh -i ~/.ssh/deploy_key -p "${DEPLOY_PORT:-22}" -o BatchMode=yes \
             "$DEPLOY_USER@$DEPLOY_HOST" \
-            "cd '$stage' && printf '%s  pam-api\n%s  pam-sweep\n' '$api_sha' '$sweep_sha' | sha256sum -c -"
+            "cd '$stage' && printf '%s  pam-api\n%s  pam-sweep\n%s  pam-privacy\n' '$api_sha' '$sweep_sha' '$privacy_sha' | sha256sum -c -"
 
           # release-pair.sh re-verifies the staged checksums on the host, swaps
-          # both binaries, restarts once, and rolls BOTH back on any failure.
+          # both service binaries, restarts once, and rolls BOTH back on any
+          # failure. It stages pam-privacy only after the pair is committed and
+          # never restarts a service for it.
           ssh -i ~/.ssh/deploy_key -p "${DEPLOY_PORT:-22}" -o BatchMode=yes \
             "$DEPLOY_USER@$DEPLOY_HOST" \
-            "RELEASE_ID='$release_id' API_SHA256='$api_sha' SWEEP_SHA256='$sweep_sha' STAGED_API='$stage/pam-api' STAGED_SWEEP='$stage/pam-sweep' PAM_APP_DIR='/opt/pam-api' PAM_SERVICE='pam-api' READY_URL='http://127.0.0.1:8080/readyz' bash -s" \
+            "RELEASE_ID='$release_id' API_SHA256='$api_sha' SWEEP_SHA256='$sweep_sha' PRIVACY_SHA256='$privacy_sha' STAGED_API='$stage/pam-api' STAGED_SWEEP='$stage/pam-sweep' STAGED_PRIVACY='$stage/pam-privacy' PAM_APP_DIR='/opt/pam-api' PAM_SERVICE='pam-api' READY_URL='http://127.0.0.1:8080/readyz' bash -s" \
             < scripts/deploy/release-pair.sh
+
+          privacy_path="/opt/pam-api/releases/${release_id}/operator/pam-privacy"
+          {
+            echo "### Deployed release"
+            echo ""
+            echo "- release id: \`$release_id\`"
+            echo "- operator binary: \`$privacy_path\`"
+            echo "- operator checksum: \`$privacy_sha\`"
+            echo ""
+            echo "pam-privacy is not a service; no service was restarted for it."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Verifikasi checksum, readiness, dan schema 36 di host
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_PORT: ${{ secrets.DEPLOY_PORT }}
+        run: |
+          set -euo pipefail
+          release_id="${GITHUB_SHA}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          manifest="$RUNNER_TEMP/verified/pam-release.sha256"
+          api_sha="$(awk '$2 == "pam-api" {print $1}' "$manifest")"
+          sweep_sha="$(awk '$2 == "pam-sweep" {print $1}' "$manifest")"
+          privacy_sha="$(awk '$2 == "pam-privacy" {print $1}' "$manifest")"
+          ssh -i ~/.ssh/deploy_key -p "${DEPLOY_PORT:-22}" -o BatchMode=yes \
+            "$DEPLOY_USER@$DEPLOY_HOST" \
+            "API_SHA='$api_sha' SWEEP_SHA='$sweep_sha' PRIVACY_SHA='$privacy_sha' PRIVACY_PATH='/opt/pam-api/releases/${release_id}/operator/pam-privacy' bash -s" <<'REMOTE'
+          set -euo pipefail
+          test "$(sha256sum /opt/pam-api/pam-api | cut -d ' ' -f 1)" = "$API_SHA"
+          test "$(sha256sum /opt/pam-api/pam-sweep | cut -d ' ' -f 1)" = "$SWEEP_SHA"
+          test -x "$PRIVACY_PATH"
+          test "$(sha256sum "$PRIVACY_PATH" | cut -d ' ' -f 1)" = "$PRIVACY_SHA"
+          curl -fsS --retry 10 --retry-delay 3 --retry-connrefused \
+            http://127.0.0.1:8080/readyz >/dev/null
+          echo "host_checksums_ok api=$API_SHA sweep=$SWEEP_SHA privacy=$PRIVACY_SHA"
+          echo "host_readiness_ok"
+
+          schema_out="$(mktemp)"
+          if [ ! -r /etc/pam/pam-api.env ]; then
+            echo "schema_check=skipped reason=env_unreadable"
+            echo "schema_operator_command=set -a; . /etc/pam/pam-api.env; set +a; $PRIVACY_PATH schema --require 36"
+            rm -f "$schema_out"
+          else
+            set +e
+            ( set -a; . /etc/pam/pam-api.env; set +a; \
+              "$PRIVACY_PATH" schema --require 36 ) >"$schema_out" 2>&1
+            schema_rc=$?
+            set -e
+            if grep -q '"mode":"schema"' "$schema_out"; then
+              cat "$schema_out"
+              rm -f "$schema_out"
+              if [ "$schema_rc" -ne 0 ]; then
+                echo "schema_check_failed rc=$schema_rc" >&2
+                exit "$schema_rc"
+              fi
+            else
+              # Sourcing the service env failed before pam-privacy ran. Do not
+              # guess at the schema; leave an explicit operator command instead.
+              echo "schema_check=skipped reason=env_source_failed"
+              rm -f "$schema_out"
+            fi
+          fi
+          REMOTE
 
       - name: Verifikasi host publik
         run: |

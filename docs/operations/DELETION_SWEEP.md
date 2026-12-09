@@ -60,6 +60,12 @@ checksum dan rollback bersama; lihat
 di atas hanya untuk host lokal/uji yang tidak memakai workflow tersebut, dan
 binary-nya harus berasal dari commit yang sama dengan API yang berjalan.
 
+`pam-privacy` juga berasal dari commit yang sama, tetapi bukan service: workflow
+men-staging-nya setelah pasangan committed ke
+`/opt/pam-api/releases/<release-id>/operator/pam-privacy` (plus sidecar
+`.sha256`) tanpa grant sudo baru. Jangan menyalinnya ke
+`/opt/pam-api/pam-privacy` atau menambah unit systemd untuknya.
+
 Perintah selalu memakai environment database yang sama dengan API (`DATABASE_URL`,
 `DATABASE_AUTH_TOKEN`, `DATA_ENCRYPTION_KEY`, `DATA_KEY_VERSION`). Muat file environment yang
 dipakai service, lalu:
@@ -244,9 +250,15 @@ membagikan token di dokumen, tiket, atau log; simpan di secret manager dan rotas
 ## 10. Checklist setelah deploy
 
 - [ ] `DELETION_SWEEP_ENABLED=false` kecuali memang ingin worker in-process.
+- [ ] Sebelum deploy, `systemctl is-active pam-deletion-sweep.timer` dan
+      `systemctl is-active pam-deletion-sweep.service` menjawab `inactive` (bukan
+      `active`/`activating`). `release-pair.sh` menolak deploy bila salah satunya aktif.
 - [ ] Sebelum menyalakan sweep, jalankan `sweep --dry-run` dan catat `pendingRequests`,
       `pendingOwners`, serta `oldestRequestedAt`. Bila `pendingRequests > 0`, laporkan dampaknya
       kepada pemilik dan tunggu otorisasi tertulis sebelum mengaktifkan worker/timer.
+- [ ] Setelah deploy yang membawa migrasi `036`, jalankan
+      `pam-privacy schema --require 36` dan pastikan `migration036Applied` serta
+      `readyForCancel` bernilai `true`. Perintah ini read-only dan hanya mencetak agregat.
 - [ ] Setelah aktivasi, log `deletion_sweep` dengan `"mode":"preflight"` muncul pada tick pertama
       dan belum ada data yang terhapus; verifikasi angka agregat sebelum interval berikutnya.
 - [ ] Bila memakai cron/systemd, binary `pam-sweep` ikut ter-deploy (`/opt/pam-api/pam-sweep`) dan dapat dieksekusi.
@@ -254,6 +266,29 @@ membagikan token di dokumen, tiket, atau log; simpan di secret manager dan rotas
 - [ ] Log `deletion_sweep` muncul setelah tick pertama (worker) atau setelah timer berjalan.
 - [ ] Alarm SLA dan kegagalan berulang aktif di monitoring.
 - [ ] Tim operasi mengetahui bahwa backup belum tentu ikut terhapus dan durasinya masih pending.
+
+### 10.1 Deploy yang menerapkan migrasi 036
+
+Migrasi `036` dijalankan oleh `store.Open` saat `pam-api` start, sebelum HTTP server
+mendengarkan. Deploy pasangan karena itu harus mematuhi urutan berikut:
+
+1. Sweep OFF: timer/service `inactive` dan `DELETION_SWEEP_ENABLED=false`. Jangan menjalankan
+   `pam-sweep --once`, endpoint sweep, atau mengaktifkan timer selama deploy.
+2. Deploy pasangan `pam-api` + `pam-sweep` dari commit yang sama. `036` membangun ulang
+   `deletion_requests` secara atomik di dalam satu transaksi; bila migrasi gagal, API tidak siap
+   dan proses startup gagal, bukan melanjutkan dengan schema setengah jadi.
+3. Verifikasi `readyz`, checksum pasangan, dan `pam-privacy schema --require 36` (otomatis oleh
+   workflow bila env host terbaca, atau manual oleh operator).
+4. `pam-privacy` dari direktori rilis committed boleh dipakai untuk `audit`/`cancel` setelah
+   schema 36 terverifikasi. Binary ini memakai `store.OpenExisting`; ia tidak pernah memigrasikan
+   database dan tidak menyalakan sweep.
+
+**Rollback pasca-`036` tidak mengembalikan schema 35.** Migrasi bersifat forward-only dan tidak
+ada migrasi down. Rollback binary API hanya aman bila API lama kompatibel dengan tabel yang lebih
+lebar; API lama tidak mengenal state `CANCELLED`. Rollback penuh memerlukan restore backup
+database pra-deploy (dengan kehilangan tulisan setelah snapshot) atau forward-fix. Persetujuan
+deploy harus menyebut backup pra-deploy yang terverifikasi atau waiver tertulis untuk rollback
+forward-fix saja.
 
 ## 11. Sisa risiko yang diketahui
 
@@ -284,15 +319,21 @@ akun. Ini **bukan** sweep: tidak ada baris finansial, kategori, koneksi/token Gm
 lain yang disentuh. Hanya satu baris `deletion_requests` (`PENDING → CANCELLED`) dan satu baris
 `admin_audit` yang berubah, dalam satu transaksi.
 
-Operasi memakai command terpisah, bukan `pam-sweep`, dan default-nya dry-run:
+Operasi memakai command terpisah, bukan `pam-sweep`, dan default-nya dry-run. Di UAT, gunakan
+binary dari rilis committed (`/opt/pam-api/releases/<release-id>/operator/pam-privacy`), bukan
+salinan di `/opt/pam-api/pam-privacy`:
 
 ```bash
-pam-privacy audit --owner "$OWNER_ID" --request "$REQUEST_ID"
-pam-privacy cancel --owner "$OWNER_ID" --request "$REQUEST_ID" \
+PRIVACY=/opt/pam-api/releases/<release-id>/operator/pam-privacy
+"$PRIVACY" schema --require 36
+"$PRIVACY" audit --owner "$OWNER_ID" --request "$REQUEST_ID"
+"$PRIVACY" cancel --owner "$OWNER_ID" --request "$REQUEST_ID" \
   --actor "$ACTOR_OWNER_ID" --reason owner-requested --dry-run
 # --apply hanya setelah otorisasi pemilik
 ```
 
+`pam-privacy schema` hanya membaca `schema_migrations`, keberadaan tabel/kolom cancellation, dan
+mencetak JSON agregat tanpa owner id/PII. Ia tidak menulis dan tidak memigrasikan database.
 Command memakai `store.OpenExisting` (tidak memigrasikan database). Request `CANCELLED` terminal:
 bila pemilik ingin menghapus lagi, ajukan request baru dari aplikasi; jangan mengubah state lewat
 SQL. Sesi lama tetap revoked, jadi pemilik perlu login ulang. Guard Gmail kembali terbuka karena

@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"path/filepath"
 	"strings"
@@ -248,6 +249,124 @@ func TestPrivacyCancelRejectsConflictingFlagsAndUnknownTarget(t *testing.T) {
 	}
 	if audits != 0 {
 		t.Fatalf("conflicting/unknown cancel wrote %d audit rows", audits)
+	}
+}
+
+func TestPrivacySchemaReports35Then36WithoutPII(t *testing.T) {
+	env := privacyTestEnv(t)
+	path := strings.TrimPrefix(env["DATABASE_URL"], "file:")
+	dsn := "file:" + path + "?_pragma=foreign_keys(1)"
+	ctx := context.Background()
+
+	db, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	applyMigrationsThrough(t, db, 35)
+	if _, err := db.ExecContext(ctx, `INSERT INTO deletion_requests
+		(id, owner_id, state, sla_days, requested_at, completed_at, aggregates_deleted,
+		 receipt_hash, created_at)
+		VALUES ('del_schema_marker', 'owner-schema-secret', 'PENDING', 7,
+		        '2026-12-06T10:41:00Z', NULL, 0, 'receipt-schema-secret',
+		        '2026-12-06T10:41:00Z')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	var out bytes.Buffer
+	if err := run([]string{"schema"}, env, &out); err != nil {
+		t.Fatal(err)
+	}
+	report := decodeReport(t, out)
+	if report["mode"] != "schema" || report["schemaVersion"].(float64) != 35 ||
+		report["cancellationColumns"] != false || report["migration036Applied"] != false ||
+		report["readyForCancel"] != false || report["deletionRequestsTable"] != true {
+		t.Fatalf("schema 35 report = %#v", report)
+	}
+	for _, secret := range []string{"owner-schema-secret", "receipt-schema-secret",
+		"del_schema_marker"} {
+		if strings.Contains(out.String(), secret) {
+			t.Fatalf("schema report leaked %q: %s", secret, out.String())
+		}
+	}
+
+	// The gate must still print the aggregate report before it fails.
+	out.Reset()
+	if err := run([]string{"schema", "--require", "36"}, env, &out); err == nil {
+		t.Fatal("schema 35 passed a --require 36 gate")
+	}
+	report = decodeReport(t, out)
+	if report["schemaVersion"].(float64) != 35 {
+		t.Fatalf("failed gate report = %#v", report)
+	}
+
+	db, err = sql.Open("sqlite", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Migrate(ctx, db, time.Now); err != nil {
+		t.Fatal(err)
+	}
+	// 036 rebuilds the table; the pre-existing row must survive the copy intact.
+	var state, receipt string
+	if err := db.QueryRowContext(ctx, `SELECT state, receipt_hash FROM deletion_requests
+		WHERE id = 'del_schema_marker'`).Scan(&state, &receipt); err != nil {
+		t.Fatalf("row after migration 036: %v", err)
+	}
+	if state != "PENDING" || receipt != "receipt-schema-secret" {
+		t.Fatalf("migration 036 changed the row: state=%s receipt=%s", state, receipt)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	out.Reset()
+	if err := run([]string{"schema", "--require", "36"}, env, &out); err != nil {
+		t.Fatal(err)
+	}
+	report = decodeReport(t, out)
+	if report["schemaVersion"].(float64) != 36 || report["cancellationColumns"] != true ||
+		report["migration036Applied"] != true || report["readyForCancel"] != true {
+		t.Fatalf("schema 36 report = %#v", report)
+	}
+	if strings.Contains(out.String(), "owner-schema-secret") ||
+		strings.Contains(out.String(), "receipt-schema-secret") {
+		t.Fatalf("schema 36 report leaked row data: %s", out.String())
+	}
+}
+
+// applyMigrationsThrough recreates the real embedded migration chain up to max, so the report is
+// exercised against the same SQL the API runs rather than a hand-written schema stub.
+func applyMigrationsThrough(t *testing.T, db *sql.DB, max int) {
+	t.Helper()
+	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS schema_migrations (
+		version    INTEGER PRIMARY KEY,
+		applied_at TEXT NOT NULL
+	)`); err != nil {
+		t.Fatal(err)
+	}
+	migrations, err := store.LoadMigrations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, migration := range migrations {
+		if migration.Version > max {
+			continue
+		}
+		for _, statement := range migration.Statements {
+			if strings.TrimSpace(statement) == "" {
+				continue
+			}
+			if _, err := db.Exec(statement); err != nil {
+				t.Fatalf("migration %d: %v", migration.Version, err)
+			}
+		}
+		if _, err := db.Exec(`INSERT INTO schema_migrations (version, applied_at)
+			VALUES (?, ?)`, migration.Version, time.Now().UTC().Format(time.RFC3339Nano)); err != nil {
+			t.Fatalf("record migration %d: %v", migration.Version, err)
+		}
 	}
 }
 

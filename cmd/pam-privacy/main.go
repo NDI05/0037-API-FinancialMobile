@@ -1,12 +1,14 @@
 // Command pam-privacy is the operator-side privacy console for a single Finance Mobile workspace.
 //
+//   - schema reports the applied schema version and whether the migration 036 cancellation columns
+//     exist. It is read-only and prints aggregate JSON without owner ids or row data.
 //   - audit reports owner/request/Gmail state without email addresses, tokens, or owner ids.
 //   - cancel withdraws exactly one PENDING deletion request (id + owner predicate) and records an
 //     admin_audit row. It is dry-run by default; --apply is required for a write.
 //
 // The command never migrates, never enables the deletion sweep, and never touches finance rows,
 // Gmail connections/tokens, or another owner. It uses store.OpenExisting, so the API/deploy must
-// have applied migration 036 before --apply can succeed.
+// have applied migration 036 before --apply or a 036 readiness check can succeed.
 package main
 
 import (
@@ -37,6 +39,8 @@ func run(args []string, env map[string]string, out io.Writer) error {
 		return usageError()
 	}
 	switch args[0] {
+	case "schema":
+		return runSchema(args[1:], env, out)
 	case "audit":
 		return runAudit(args[1:], env, out)
 	case "cancel":
@@ -47,9 +51,106 @@ func run(args []string, env map[string]string, out io.Writer) error {
 }
 
 func usageError() error {
-	return errors.New("usage: pam-privacy audit --owner <owner-id> [--request <request-id>] | " +
+	return errors.New("usage: pam-privacy schema [--require <version>] | " +
+		"pam-privacy audit --owner <owner-id> [--request <request-id>] | " +
 		"pam-privacy cancel --owner <owner-id> --request <request-id> " +
 		"--actor <owner-id> --reason <code> [--dry-run|--apply]")
+}
+
+// --- schema ---------------------------------------------------------------------------------
+
+// schemaReport is deliberately aggregate-only: it never includes an owner id, email, request id,
+// receipt hash, or row payload. It answers just enough to gate a deploy.
+type schemaReport struct {
+	Mode                  string `json:"mode"`
+	SchemaMigrationsTable bool   `json:"schemaMigrationsTable"`
+	SchemaVersion         int    `json:"schemaVersion"`
+	AppliedCount          int    `json:"appliedCount"`
+	DeletionRequestsTable bool   `json:"deletionRequestsTable"`
+	CancellationColumns   bool   `json:"cancellationColumns"`
+	Migration036Applied   bool   `json:"migration036Applied"`
+	ReadyForCancel        bool   `json:"readyForCancel"`
+}
+
+func runSchema(args []string, env map[string]string, out io.Writer) error {
+	flags := flag.NewFlagSet("schema", flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	require := flags.Int("require", 0, "minimum schema version that must be applied")
+	if err := flags.Parse(args); err != nil {
+		return fmt.Errorf("%w (usage: pam-privacy schema [--require <version>])", err)
+	}
+	if flags.NArg() > 0 {
+		return errors.New("usage: pam-privacy schema [--require <version>]")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	data, err := openExisting(ctx, env)
+	if err != nil {
+		return err
+	}
+	defer data.Close()
+	report, err := buildSchemaReport(ctx, data.DB)
+	if err != nil {
+		return fmt.Errorf("schema: %w", err)
+	}
+	if err := json.NewEncoder(out).Encode(report); err != nil {
+		return err
+	}
+	// Print the report first so a failed gate still leaves an operator-visible aggregate.
+	if *require > 0 && report.SchemaVersion < *require {
+		return fmt.Errorf("schema version %d is below required %d",
+			report.SchemaVersion, *require)
+	}
+	if *require >= 36 && !report.ReadyForCancel {
+		return errors.New("schema version 36 is recorded but the cancellation columns are missing")
+	}
+	return nil
+}
+
+func buildSchemaReport(ctx context.Context, db *sql.DB) (schemaReport, error) {
+	report := schemaReport{Mode: "schema"}
+	table, err := tableExists(ctx, db, "schema_migrations")
+	if err != nil {
+		return report, err
+	}
+	report.SchemaMigrationsTable = table
+	if table {
+		if err := db.QueryRowContext(ctx,
+			`SELECT COUNT(*), COALESCE(MAX(version), 0) FROM schema_migrations`).
+			Scan(&report.AppliedCount, &report.SchemaVersion); err != nil {
+			return report, err
+		}
+	}
+	report.DeletionRequestsTable, err = tableExists(ctx, db, "deletion_requests")
+	if err != nil {
+		return report, err
+	}
+	report.CancellationColumns, err = hasCancellationColumns(ctx, db)
+	if err != nil {
+		return report, err
+	}
+	var applied036 int
+	if table {
+		if err := db.QueryRowContext(ctx,
+			`SELECT COUNT(*) FROM schema_migrations WHERE version = 36`).
+			Scan(&applied036); err != nil {
+			return report, err
+		}
+	}
+	report.Migration036Applied = applied036 == 1 && report.CancellationColumns
+	report.ReadyForCancel = report.DeletionRequestsTable &&
+		report.Migration036Applied && report.CancellationColumns
+	return report, nil
+}
+
+func tableExists(ctx context.Context, db *sql.DB, name string) (bool, error) {
+	var count int
+	if err := db.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?`,
+		name).Scan(&count); err != nil {
+		return false, err
+	}
+	return count == 1, nil
 }
 
 // --- audit ----------------------------------------------------------------------------------
