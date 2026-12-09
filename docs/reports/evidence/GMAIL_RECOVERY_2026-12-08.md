@@ -34,18 +34,19 @@ baru sebelum perbaikan.
 | --- | --- |
 | Klasifikasi 404 | Hanya `history.list` yang berarti kursor kedaluwarsa. `messages.get` 404 adalah kondisi per pesan dan tidak memicu pemindaian ulang history. |
 | Pesan terhapus | Dicatat satu kali sebagai `message_missing` dengan `source_ref` yang dapat diaudit; tidak menggagalkan halaman, job, atau tick berikutnya. |
-| Stempel sukses | Hanya delta yang menuntaskan kursor, atau backfill yang menuntaskan satu bulan, yang menulis `last_success_at`. Halaman terbatas, owner yang tidak eligible, penutupan `no_eligible_source`, dan replay yang belum terkonfirmasi bukan bukti sinkron dan tidak menulis `last_sync_at`/`last_success_at`. |
+| Stempel sukses | Hanya delta yang menuntaskan kursor, atau backfill yang menuntaskan satu bulan, yang menulis `last_success_at`. Halaman terbatas, owner yang tidak eligible, penutupan `no_eligible_source`, dan replay yang belum terkonfirmasi bukan bukti sinkron dan tidak menulis `last_success_at`. Jalur gagal dapat menulis `last_sync_at` sebagai waktu percobaan terakhir; verifikasi 9 Desember 2026 mengoreksi klaim lama bahwa `last_sync_at` juga tidak ditulis. |
 | Anchor pemindaian | Bila ada DELTA bersih: penyelesaiannya minus satu detik, dan `last_success_at` hanya boleh lebih tua. Bila tidak ada: `connected_at` mailbox saat ini. Dijepit ke retensi 12 bulan; anchor yang tidak lebih awal dari akhir jendela jatuh ke awal retensi. |
-| Replay | Dimulai dari baseline `historyId` yang diambil **sebelum** pemindaian, sehingga pesan yang tiba selama pemindaian tidak hilang. Kursor baru hanya disimpan setelah replay terkonfirmasi. |
+| Replay | Dimulai dari baseline `historyId` yang diambil **sebelum** pemindaian, sehingga pesan yang tiba selama pemindaian tidak hilang. Baseline tersimpan ke koneksi sebelum replay; hanya kursor **maju** yang menunggu replay terkonfirmasi. Replay gagal mempertahankan baseline dan status `delta` + `history_expired`. |
 | Recovery gagal | Job pemindaian tetap `COMPLETE` dengan `last_error_code=history_expired` sebagai audit mengapa ia berjalan; status koneksi yang otoritatif tetap `delta` + `history_expired`, bukan `idle`, dan `last_success_at` tidak maju. |
 | Token lama | Token `recover:v1` tidak membawa batas query. Token halaman lamanya tidak dipakai ulang; pemindaian dimulai ulang dari baseline baru karena impor bersifat idempoten. |
-| Notifikasi | Recovery dan replay tetap senyap (`notify=false`). DELTA membuat satu event per batch yang commit dan satu keanggotaan per transaksi baru. |
+| Notifikasi | Recovery dan replay tetap senyap (`notify=false`). DELTA membuat satu event per batch yang commit, satu keanggotaan per transaksi baru, dan satu delivery per device aktif. |
 
 Kontrak notifikasi menetapkan satu `notification_events` per batch DELTA yang commit, dengan tepat
 satu keanggotaan per transaksi baru. Karena itu istilah "satu event per transaksi baru" diuji dengan
 delta yang membawa satu transaksi per batch, dan secara terpisah dengan batch dua transaksi
 (`TestRecoverySilentAndDeltaNotifiesEachNewTransactionOnce`): hasilnya satu event berisi tepat dua
-keanggotaan, bukan dua event.
+keanggotaan, bukan dua event. Pengiriman FCM membuat satu delivery untuk setiap device aktif; tes
+lane ini mendaftarkan satu device, sehingga klaim "satu delivery" berlaku per device, bukan global.
 
 ## Bukti pengujian
 
@@ -70,17 +71,51 @@ Lima belas tes regresi di `internal/gmail/recovery_gap_test.go`:
 | `TestDeltaMissingMessageIsSkippedWithoutHistoryRecovery` | 404 `messages.get` pada DELTA biasa tidak memanggil `getProfile`, tidak masuk recovery, mengimpor pesan sehat, dan memajukan kursor. |
 | `TestRecoveryRetriesProviderErrorWithoutLosingCheckpoint` | Error provider sementara mempertahankan halaman yang sudah diakui; retry memakai query yang sama dan tidak mengimpor ulang halaman pertama. |
 | `TestRecoveryRestartMidScanResumesAndDoesNotDuplicate` | Restart di tengah pemindaian melanjutkan checkpoint, bukan mengulang dari halaman satu; tidak ada baris ganda. |
-| `TestRecoveryReplayIsDuplicateOnly` | Overlap replay dihitung duplikat; hanya pesan yang tiba selama pemindaian yang diimpor; kursor baru tersimpan setelah replay. |
+| `TestRecoveryReplayIsDuplicateOnly` | Overlap replay dihitung duplikat; hanya pesan yang tiba selama pemindaian yang diimpor; baseline disimpan sebelum replay dan hanya kursor maju yang menunggu replay. |
 | `TestRecoveryWindowClampedToRetentionAndActiveBankFilter` | Anchor lebih tua dari retensi dijepit ke awal retensi; query hanya memuat sumber bank aktif dan tidak menyentuh sumber nonaktif. |
 | `TestRecoveryStatusStaysFailedWhenReplayCursorExpires` | Replay yang tetap kedaluwarsa tidak menghasilkan `idle`, mempertahankan `history_expired`, tidak memajukan `last_success_at`, dan mempertahankan baris hasil pemindaian. |
 | `TestRecoverySilentAndDeltaNotifiesEachNewTransactionOnce` | Recovery/replay tidak membuat event, delivery, atau marker; DELTA berikutnya menautkan tepat satu event per transaksi baru. |
 | `TestSecondRecoveryScanImportsNothingAndDoesNotDuplicate` | Pemindaian recovery kedua atas backlog yang sama mengimpor 0 baris dan mencatat 2 duplikat; delta bersih berikutnya mencatat 0 impor dan 0 duplikat; kursor stabil. |
 | `TestRecoveryReplayImportsArrivalWithZeroDuplicates` | Pesan yang tiba setelah batas akhir pemindaian diimpor oleh replay dari baseline tepat satu kali dengan 0 duplikat; tick berikutnya tidak menggandakan. |
-| `TestRecoveryNotificationSilentAndDeltaEmitsOneEventPerTransaction` | Recovery/replay tanpa event/delivery/marker; setiap transaksi DELTA baru menghasilkan tepat satu event dan satu delivery; id yang diputar ulang provider tidak menambah event; delta kosong tidak mengubah apa pun. |
+| `TestRecoveryNotificationSilentAndDeltaEmitsOneEventPerTransaction` | Recovery/replay tanpa event/delivery/marker; setiap transaksi DELTA baru menghasilkan tepat satu event dan satu delivery per device aktif (tes: satu device); id yang diputar ulang provider tidak menambah event; delta kosong tidak mengubah apa pun. |
+
+## Verifikasi ulang 9 Desember 2026
+
+Worktree `fm-sprint5-gmail` pada `75204de` (merge `33962f9`, integrasi `821cb3d`), read-only, tanpa
+perubahan file repo.
+
+| Pemeriksaan | Hasil |
+| --- | --- |
+| 15 tes `recovery_gap_test.go` | **PASS** 15/15 (2,5 dtk) |
+| Paket `internal/gmail` | **PASS** 133 lulus, 0 gagal, 1 skip (134 tes); skip `TestJagoRealSampleParses` karena sampel nyata tidak diset |
+| `-race` paket `internal/gmail` | **PASS** (116,8 dtk) |
+| `gofmt` / `go vet` paket terkait | **PASS** |
+| `go test ./...` dan `-race` store/push | **NOT RE-RUN**; hasil 8 Desember tetap klaim historis |
+
+Enam perilaku inti (tipifikasi 404, skip `message_gone`/`message_missing`, anchor DELTA bersih −1
+detik atau `connected_at`, stempel sukses hanya untuk unit selesai, replay tanpa duplikat, event FCM
+per delta baru) **PASS** dari kode dan tes. Koreksi yang diterapkan pada dokumen ini:
+
+- Jalur gagal menulis `last_sync_at` sebagai waktu percobaan; yang dijamin tidak maju adalah
+  `last_success_at`. Tes mengunci `last_success_at`, bukan `last_sync_at`.
+- Baseline `historyId` disimpan sebelum replay; hanya kursor maju yang menunggu replay.
+- "Satu delivery" berarti satu per device aktif; tes FCM hanya mendaftarkan satu device.
+
+Temuan/gap yang belum ditutup:
+
+- **Risiko live:** `recoveryQuery` memakai `after:<unix> before:<unix>`. Fake provider menerima
+  query apa pun dan tidak ada tes Gmail nyata. Bila Gmail mengembalikan nol untuk format epoch,
+  scan `seen=0` dapat berakhir `idle` seolah sukses. Karena itu gate live wajib menghentikan run
+  bila `seen=0` padahal kandidat ada; `idle` saja bukan bukti.
+- **Residual kode:** jalur replay/history dapat membuat job untuk bulan di luar retensi dan
+  mengulanginya, berbeda dari `importMonthPages` yang menulis skip `outside_retention`. Belum
+  direproduksi.
+- **Gap bukti:** belum ada tes adapter HTTP yang mengirim 404 mentah ke `/history` dan
+  `/messages/{id}`; tipifikasi diuji lewat `APIError` bertipe.
 
 ## Kompatibilitas dengan integrasi 036
 
-`origin/work/sprint5-integration` kini berada di `ad24b11` dan memuat migrasi `036` (pembatalan
+`origin/work/sprint5-integration` kini berada di `821cb3d` (merge lane `33962f9`) dan memuat migrasi `036` (pembatalan
 request hapus). Lane ini tidak menambah migrasi, sehingga tidak memakai `037` dan tidak menyentuh
 `036`, `.github/**`, atau berkas privacy.
 
@@ -143,12 +178,13 @@ Gate yang harus dipenuhi lebih dulu:
    disetujui/dijalankan.
 2. **Pemilik menyetujui tindakan data pada lingkungan UAT** (menjalankan recovery dan menulis hasil
    impor ke database UAT).
-3. **Akses host tersedia** untuk memasang binary yang memuat `f4cdf60`.
+3. **Akses host tersedia** untuk memasang binary kandidat Sprint 5 yang memuat lane ini
+   (`7a574f6`, merge `33962f9`).
 
 Rencana uji live setelah gate terpenuhi:
 
-1. Pasang binary dari commit `f4cdf60` (atau hasil merge yang setara), lalu mulai satu pemulihan
-   dari jendela di atas.
+1. Pasang binary kandidat `7a574f6` (memuat merge lane `33962f9`), lalu mulai satu pemulihan dari
+   jendela di atas. Bila `seen=0` padahal kandidat ada, hentikan dan laporkan BLOCKED, bukan PASS.
 2. Isi tabel angka berikut hanya dari agregat; tanpa isi pesan, ID, nominal, atau identitas.
 
 | Angka live | Nilai |
@@ -187,6 +223,10 @@ notifikasi.
   perbaikan store terpisah, bukan bagian lane ini.
 - Tidak ada perubahan skema, migrasi, kontrak HTTP, atau konfigurasi. `036` dan berkas privacy tidak
   disentuh; lane ini tidak memakai `037`.
+- Format query `after:<epoch>` belum divalidasi ke Gmail nyata. Verifikasi live harus membandingkan
+  `seen` dengan jumlah kandidat dan berhenti bila nol tanpa penjelasan.
+- Jalur replay untuk transaksi di luar retensi berpotensi membuat job berulang dan menahan kursor;
+  perbaikan skip `outside_retention` di jalur itu adalah pekerjaan lanjutan, bukan klaim lane ini.
 
 ## Berkas yang berubah
 
